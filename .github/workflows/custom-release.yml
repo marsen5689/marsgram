@@ -1,0 +1,158 @@
+name: Custom Windows Release.
+
+# Builds a Release Telegram.exe (Windows x64) of this customized client.
+#
+# Repository secrets required:
+#   TDESKTOP_API_ID   - your api_id from https://my.telegram.org
+#   TDESKTOP_API_HASH - your api_hash from https://my.telegram.org
+#
+# The first run builds all libraries (Qt, ffmpeg, WebRTC, ...) and can hit
+# the 6 hour job limit. Built libraries are cached even when a run stops,
+# so just run the workflow again until it finishes.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - custom/**
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+
+concurrency:
+  group: custom-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  windows:
+    name: Windows x64 Release
+    runs-on: windows-latest
+    timeout-minutes: 355
+
+    env:
+      PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Prepare directories.
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Get repository name.
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
+
+      - name: Clone.
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: First set up.
+        shell: bash
+        run: |
+          DOCPATH=$TBUILD/$REPO_NAME/docs/building-win.md
+          SDK="$(grep "SDK version" $DOCPATH | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> $GITHUB_ENV
+
+          echo "$(sha256sum $TBUILD/$REPO_NAME/$PREPARE_PATH | awk '{ print $1 }')" >> CACHE_KEY.txt
+          echo "$SDK" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
+
+          git config --global user.email "builder@example.com"
+          git config --global user.name "Builder"
+
+      - uses: Eden-CI/msvc-dev-cmd@master
+        name: Native Tools Command Prompt.
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: '14.44'
+
+      - name: NuGet sources.
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      # Caches are restored and saved separately, so libraries built in a
+      # run that stopped on the time limit are kept for the next run.
+      - name: Restore ThirdParty cache.
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: custom-third-party-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: custom-third-party-${{ env.CACHE_KEY }}-
+
+      - name: Restore Libraries cache.
+        id: restore-libs
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: custom-libs-release-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: custom-libs-release-${{ env.CACHE_KEY }}-
+
+      - name: Libraries.
+        id: libraries
+        timeout-minutes: 300
+        run: |
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+
+      - name: Free up some disk space.
+        if: always() && steps.libraries.conclusion != 'skipped'
+        shell: bash
+        run: find $LibrariesPath '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' ')' -type f ')' -o -empty ')' -delete
+
+      - name: Save ThirdParty cache.
+        if: always() && steps.libraries.conclusion != 'skipped'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: custom-third-party-${{ env.CACHE_KEY }}-${{ github.run_id }}
+
+      - name: Save Libraries cache.
+        if: always() && steps.libraries.conclusion != 'skipped'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: custom-libs-release-${{ env.CACHE_KEY }}-${{ github.run_id }}
+
+      - name: Telegram Desktop build.
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          if "%API_ID%"=="" (
+            echo Repository secrets TDESKTOP_API_ID and TDESKTOP_API_HASH are not set.
+            exit /b 1
+          )
+          cd %TBUILD%\%REPO_NAME%\Telegram
+
+          call configure.bat x64 ^
+          -D TDESKTOP_API_ID=%API_ID% ^
+          -D TDESKTOP_API_HASH=%API_HASH% ^
+          -D CMAKE_CONFIGURATION_TYPES=Release ^
+          -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+          if errorlevel 1 exit /b 1
+
+          cmake --build ..\out --config Release --target Telegram --parallel
+
+      - name: Move artifact.
+        run: |
+          mkdir artifact
+          move %TBUILD%\%REPO_NAME%\out\Release\Telegram.exe artifact\
+
+      - uses: actions/upload-artifact@v7
+        name: Upload artifact.
+        with:
+          name: Telegram-custom-x64-${{ github.sha }}
+          path: artifact\
+          retention-days: 30

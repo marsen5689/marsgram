@@ -48,12 +48,20 @@ jobs:
         shell: cmd
 
     steps:
+      # The build needs a lot of disk space: put it on the drive (C: or D:)
+      # with more free space.
       - name: Prepare directories.
+        shell: pwsh
         run: |
-          mkdir %userprofile%\TBuild\Libraries
-          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
-          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
-          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}, @{n='UsedGB';e={[math]::Round($_.Used/1GB,1)}}
+          $c = (Get-PSDrive C).Free
+          $d = (Get-PSDrive D).Free
+          if ($d -ge $c) { $root = 'D:\TBuild' } else { $root = "$env:USERPROFILE\TBuild" }
+          Write-Host "Build root: $root"
+          New-Item -ItemType Directory -Force "$root\Libraries" | Out-Null
+          cmd /c mklink /d "$env:GITHUB_WORKSPACE\TBuild" "$root"
+          "TBUILD=$env:GITHUB_WORKSPACE\TBuild" >> $env:GITHUB_ENV
+          "LibrariesPath=$env:GITHUB_WORKSPACE\TBuild\Libraries\win64" >> $env:GITHUB_ENV
 
       - name: Get repository name.
         shell: bash
@@ -158,6 +166,11 @@ jobs:
           if errorlevel 1 exit /b 1
 
           cmake --build ..\out --config Release --target Telegram --parallel
+
+      - name: Disk space.
+        if: always()
+        shell: pwsh
+        run: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
 
       - name: Move artifact.
         if: steps.libraries.outputs.fresh != 'true'

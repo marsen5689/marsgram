@@ -115,7 +115,7 @@ jobs:
           call %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent > "%RUNNER_TEMP%\prepare.log" 2>&1
           set RESULT=%ERRORLEVEL%
           type "%RUNNER_TEMP%\prepare.log"
-          findstr /C:"BUILDING:" "%RUNNER_TEMP%\prepare.log" >nul && echo fresh=true>>%GITHUB_OUTPUT%
+          python %TBUILD%\%REPO_NAME%\.github\scripts\libraries_built.py "%RUNNER_TEMP%\prepare.log" >> %GITHUB_OUTPUT%
           exit /b %RESULT%
 
       - name: Free up some disk space.

@@ -112,6 +112,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_view_pull_to_next_channel.h"
 #include "history/admin_log/history_admin_log_section.h"
 #include "history/view/controls/compose_controls_common.h"
+#include "history/view/controls/history_view_bottom_controls.h"
 #include "history/view/controls/history_view_characters_limit.h"
 #include "history/view/controls/history_view_compose_ai_button.h"
 #include "history/view/controls/history_view_compose_ai_tooltip.h"
@@ -455,6 +456,7 @@ HistoryWidget::HistoryWidget(
 	});
 	_unblock->addClickHandler([=] { unblockUser(); });
 	_botStart->addClickHandler([=] { sendBotStartCommand(); });
+	_setBotStartToken = HistoryView::SetupBotStartTokenLabel(_botStart.data());
 	_joinChannel->addClickHandler([=] { joinChannel(); });
 	_muteUnmute->addClickHandler([=] { toggleMuteUnmute(); });
 	setupGiftToChannelButton();
@@ -4130,6 +4132,7 @@ void HistoryWidget::updateControlsVisibility() {
 		} else if (isMuteUnmute()) {
 			toggle(_muteUnmute);
 		} else if (isBotStart()) {
+			_setBotStartToken(_peer->asUser()->botInfo->startToken);
 			toggle(_botStart);
 		}
 		_kbShown = false;

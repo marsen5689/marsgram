@@ -110,3 +110,17 @@ dialogsMuteIcon: ThreeStateIcon {
 	active: icon{{ "dialogs/dialogs_mute", dialogsUnreadBgMutedActive }};
 }
 dialogsMuteIconSkip: 4px;
+
+recentChatsBarHeight: 45px;
+recentChatsPhotoSize: 35px;
+recentChatsPhotoSkip: 11px;
+recentChatsPadding: 10px;
+recentChatsBadgeHeight: 17px;
+recentChatsBadgePadding: 4px;
+recentChatsBadgeFont: font(11px bold);
+recentChatsBadgeOutline: 2px;
+recentChatsBadgeShift: 3px;
+recentChatsBadgeIconSize: 12px;
+recentChatsUnreadMarkSize: 10px;
+recentChatsPinSize: 17px;
+recentChatsPinIconSize: 15px;

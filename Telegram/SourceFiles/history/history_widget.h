@@ -918,6 +918,7 @@ private:
 	Ui::IconButton * const _discardRichDraft = nullptr;
 	object_ptr<Ui::FlatButton> _unblock;
 	object_ptr<Ui::FlatButton> _botStart;
+	Fn<void(QString)> _setBotStartToken;
 	object_ptr<Ui::FlatButton> _joinChannel;
 	object_ptr<Ui::FlatButton> _muteUnmute;
 	QPointer<Ui::IconButton> _giftToChannel;

@@ -118,6 +118,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_photo.h"
 #include "data/data_channel.h"
 #include "data/data_forum_topic.h"
+#include "data/data_marsgram.h"
 #include "data/data_photo_media.h"
 #include "data/data_peer_values.h"
 #include "data/data_chat.h"
@@ -3663,13 +3664,17 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 									translate,
 									hasRestriction));
 							}, &st::menuIconTranslate);
-							_menu->addAction(tr::lng_context_translate_ai(tr::now), [=] {
-								HistoryView::Controls::ShowAiTranslateBox(
-									_controller->uiShow(),
+							if (Data::MarsgramFeatureEnabled(
 									&peer->session(),
-									translate,
-									hasRestriction);
-							}, &st::menuIconTranslate);
+									Data::MarsgramFeature::AiTranslate)) {
+								_menu->addAction(tr::lng_context_translate_ai(tr::now), [=] {
+									HistoryView::Controls::ShowAiTranslateBox(
+										_controller->uiShow(),
+										&peer->session(),
+										translate,
+										hasRestriction);
+								}, &st::menuIconTranslate);
+							}
 						}
 					}
 				}

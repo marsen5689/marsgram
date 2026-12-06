@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "lottie/lottie_icon.h"
 #include "data/data_channel.h"
+#include "data/data_marsgram.h"
 #include "data/data_session.h"
 #include "data/data_message_reactions.h"
 #include "window/window_session_controller.h"
@@ -156,6 +157,7 @@ bool BottomInfo::isWide() const {
 		|| !_data.author.isEmpty()
 		|| !_views.isEmpty()
 		|| !_replies.isEmpty()
+		|| !_forwards.isEmpty()
 		|| _effect
 		|| _data.tonStake;
 }
@@ -351,6 +353,21 @@ void BottomInfo::paint(
 			firstLineBottom + st::historyViewsTop,
 			outerWidth);
 	}
+	if (!_forwards.isEmpty()) {
+		const auto forwardsWidth = _forwards.maxWidth();
+		right -= st::historyViewsSpace + forwardsWidth;
+		_forwards.drawLeft(p, right, position.y(), forwardsWidth, outerWidth);
+
+		right -= st::historyViewsWidth;
+		st::historyForwardsIcon.paint(
+			p,
+			right,
+			firstLineBottom + st::historyForwardsTop,
+			outerWidth,
+			(inverted
+				? st::historySendingInvertedIconFg->c
+				: stm->msgDateFg->c));
+	}
 	if (!_replies.isEmpty()) {
 		const auto repliesWidth = _replies.maxWidth();
 		right -= st::historyViewsSpace + repliesWidth;
@@ -478,6 +495,7 @@ void BottomInfo::layout() {
 	layoutDateText();
 	layoutViewsText();
 	layoutRepliesText();
+	layoutForwardsText();
 	layoutEffectText();
 	initDimensions();
 }
@@ -576,6 +594,20 @@ void BottomInfo::layoutRepliesText() {
 		Ui::NameTextOptions());
 }
 
+void BottomInfo::layoutForwardsText() {
+	if (!_data.forwardsCount
+		|| !(_data.flags & Data::Flag::ForwardsShown)
+		|| _views.isEmpty()
+		|| (_data.flags & Data::Flag::Shortcut)) {
+		_forwards.clear();
+		return;
+	}
+	_forwards.setText(
+		st::msgDateTextStyle,
+		Lang::FormatCountToShort(*_data.forwardsCount).string,
+		Ui::NameTextOptions());
+}
+
 void BottomInfo::layoutEffectText() {
 	if (!_data.effectId) {
 		_effect = nullptr;
@@ -601,6 +633,11 @@ QSize BottomInfo::countOptimalSize() {
 	if (!_replies.isEmpty()) {
 		width += st::historyViewsSpace
 			+ _replies.maxWidth()
+			+ st::historyViewsWidth;
+	}
+	if (!_forwards.isEmpty()) {
+		width += st::historyViewsSpace
+			+ _forwards.maxWidth()
 			+ st::historyViewsWidth;
 	}
 	if (_data.flags & Data::Flag::Pinned) {
@@ -707,6 +744,11 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 		}
 		if (views->forwardsCount > 0) {
 			result.forwardsCount = views->forwardsCount;
+			if (::Data::MarsgramFeatureEnabled(
+					&item->history()->session(),
+					::Data::MarsgramFeature::ForwardsCount)) {
+				result.flags |= Flag::ForwardsShown;
+			}
 		}
 	}
 	if (item->isSending() || item->hasFailed()) {

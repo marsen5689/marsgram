@@ -82,6 +82,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_stories.h"
 #include "data/data_streaming.h"
 #include "data/data_media_rotation.h"
+#include "data/data_marsgram.h"
 #include "data/data_histories.h"
 #include "data/data_peer_values.h"
 #include "data/data_premium_limits.h"
@@ -417,6 +418,22 @@ Session::Session(not_null<Main::Session*> session)
 						requestItemResize(item);
 					}
 				}
+			}
+		}, _lifetime);
+
+		MarsgramFeatureValue(
+			_session,
+			MarsgramFeature::ForwardsCount
+		) | rpl::skip(1) | rpl::on_next([=] {
+			auto refresh = std::vector<not_null<HistoryItem*>>();
+			for (const auto &[item, views] : _views) {
+				const auto info = item->Get<HistoryMessageViews>();
+				if (info && info->forwardsCount > 0 && !views.empty()) {
+					refresh.push_back(views.front()->data());
+				}
+			}
+			for (const auto &item : refresh) {
+				notifyItemDataChange(item);
 			}
 		}, _lifetime);
 

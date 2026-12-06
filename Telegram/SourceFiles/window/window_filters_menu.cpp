@@ -22,11 +22,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/ui_integration.h"
 #include "data/data_session.h"
 #include "data/data_chat_filters.h"
+#include "data/data_marsgram.h"
 #include "data/data_user.h"
 #include "data/data_peer_values.h"
 #include "data/data_premium_limits.h"
 #include "data/data_unread_value.h"
 #include "lang/lang_keys.h"
+#include "ui/controls/userpic_button.h"
 #include "ui/filter_icons.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/wrap/vertical_layout_reorder.h"
@@ -140,16 +142,10 @@ void FiltersMenu::setup() {
 		p.drawRect(clip);
 	}, _outer.lifetime());
 
+	setupUserpic();
 	_parent->heightValue(
-	) | rpl::on_next([=](int height) {
-		const auto width = st::windowFiltersWidth;
-		_outer.setGeometry({ 0, 0, width, height });
-		_menu.resizeToWidth(width);
-		_menu.move(0, 0);
-		_scroll.setGeometry(
-			{ 0, _menu.height(), width, height - _menu.height() });
-		_container->resizeToWidth(width);
-		_container->move(0, 0);
+	) | rpl::on_next([=] {
+		updateControlsGeometry();
 	}, _outer.lifetime());
 
 	auto premium = Data::AmPremiumValue(&_session->session());
@@ -241,6 +237,43 @@ void FiltersMenu::setupMainMenuIcon() {
 			: &st::windowFiltersMainMenuUnreadMuted;
 		_menu.setIconOverride(icon, icon);
 	}, _outer.lifetime());
+}
+
+void FiltersMenu::setupUserpic() {
+	const auto session = &_session->session();
+	_userpic = Ui::CreateChild<Ui::UserpicButton>(
+		&_outer,
+		session->user(),
+		st::windowFiltersUserpic);
+	_userpic->setAccessibleName(tr::lng_saved_messages(tr::now));
+	_userpic->setClickedCallback([=] {
+		_session->showPeerHistory(_session->session().user());
+	});
+
+	Data::MarsgramFeatureValue(
+		session,
+		Data::MarsgramFeature::FoldersUserpic
+	) | rpl::on_next([=](bool shown) {
+		_userpic->setVisible(shown);
+		updateControlsGeometry();
+	}, _outer.lifetime());
+}
+
+void FiltersMenu::updateControlsGeometry() {
+	const auto width = st::windowFiltersWidth;
+	const auto height = _parent->height();
+	_outer.setGeometry({ 0, 0, width, height });
+	auto top = 0;
+	if (!_userpic->isHidden()) {
+		_userpic->move(0, top);
+		top += _userpic->height();
+	}
+	_menu.resizeToWidth(width);
+	_menu.move(0, top);
+	top += _menu.height();
+	_scroll.setGeometry({ 0, top, width, height - top });
+	_container->resizeToWidth(width);
+	_container->move(0, 0);
 }
 
 void FiltersMenu::scrollToButton(not_null<Ui::RpWidget*> widget) {

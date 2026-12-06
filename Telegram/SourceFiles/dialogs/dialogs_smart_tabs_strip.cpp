@@ -28,6 +28,7 @@ struct Tab final {
 	Ui::FilterIcon icon = {};
 	int unread = 0;
 	bool muted = false;
+	bool empty = false;
 };
 
 class SmartTabsBar final : public Ui::RpWidget {
@@ -131,10 +132,11 @@ void SmartTabsBar::rebuild() {
 				continue;
 			}
 			const auto id = Data::SmartTabFilterId(entry.tab);
-			if (id && !filters->chatsList(id)->fullSize().current()) {
-				continue;
-			}
-			tabs.push_back({ .id = id, .icon = entry.icon });
+			tabs.push_back({
+				.id = id,
+				.icon = entry.icon,
+				.empty = id && !filters->chatsList(id)->fullSize().current(),
+			});
 		}
 	}
 	const auto same = (tabs.size() == _tabs.size())
@@ -145,6 +147,10 @@ void SmartTabsBar::rebuild() {
 		_tabs = std::move(tabs);
 		_over = _pressed = -1;
 		subscribeToUnread();
+	} else {
+		for (auto i = 0; i != int(tabs.size()); ++i) {
+			_tabs[i].empty = tabs[i].empty;
+		}
 	}
 	if (_active && !ranges::contains(_tabs, _active, &Tab::id)) {
 		select(0);
@@ -242,12 +248,19 @@ void SmartTabsBar::paintEvent(QPaintEvent *e) {
 		const auto icon = Ui::LookupFilterIcon(tab.icon).normal;
 		const auto iconLeft = rect.x() + (rect.width() - icon->width()) / 2;
 		const auto iconTop = rect.y() + (rect.height() - icon->height()) / 2;
+		const auto dimmed = tab.empty && !active;
+		if (dimmed) {
+			p.setOpacity(st::dialogsSmartTabsEmptyOpacity);
+		}
 		icon->paint(
 			p,
 			iconLeft,
 			iconTop,
 			width(),
 			(active ? st::windowActiveTextFg : st::windowSubTextFg)->c);
+		if (dimmed) {
+			p.setOpacity(1.);
+		}
 		if (tab.unread > 0) {
 			const auto text = (tab.unread > 99)
 				? u"99+"_q

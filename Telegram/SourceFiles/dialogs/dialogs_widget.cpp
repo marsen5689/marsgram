@@ -1633,7 +1633,7 @@ void Widget::setupRecentChatsBar() {
 	if (_layout == Layout::Child) {
 		return;
 	}
-	_recentChatsBar = std::make_unique<RecentChatsBar>(this, &session());
+	_recentChatsBar = std::make_unique<RecentChatsBar>(this, controller());
 
 	_recentChatsBar->peerClicked(
 	) | rpl::on_next([=](not_null<PeerData*> peer) {
@@ -1653,6 +1653,29 @@ void Widget::setupRecentChatsBar() {
 	) | rpl::on_next([=](bool) {
 		updateControlsGeometry();
 	}, _recentChatsBar->lifetime());
+
+	_recentChatsBar->heightValue(
+	) | rpl::skip(1) | rpl::on_next([=] {
+		updateControlsGeometry();
+	}, _recentChatsBar->lifetime());
+}
+
+bool Widget::recentChatsBarShown() const {
+	return _recentChatsBar
+		&& !_recentChatsBar->empty()
+		&& _searchState.query.isEmpty()
+		&& !_openedForum
+		&& !_openedFolder
+		&& !_openedCommunity;
+}
+
+// The recent chats bar stays in place while the search field is focused
+// with an empty query, so the search suggestions and the animated frame of
+// the chats list start right below it instead of the search field.
+int Widget::suggestionsTop() const {
+	return recentChatsBarShown()
+		? _scroll->y()
+		: (_searchControls->y() + _searchControls->height());
 }
 
 void Widget::setupSmartTabs() {
@@ -2043,11 +2066,7 @@ void Widget::updateControlsVisibility(bool fast) {
 	}
 	updateSmartTabsVisibility();
 	if (_recentChatsBar) {
-		_recentChatsBar->setVisible(!_recentChatsBar->empty()
-			&& _searchState.query.isEmpty()
-			&& !_openedForum
-			&& !_openedFolder
-			&& !_openedCommunity);
+		_recentChatsBar->setVisible(recentChatsBarShown());
 	}
 	updateCommunityOverlaysVisibility();
 	if (_openedFolder || _openedForum || _openedCommunity) {
@@ -2776,7 +2795,7 @@ void Widget::scrollToDefault(bool verytop) {
 
 [[nodiscard]] QPixmap Widget::grabNonNarrowScrollFrame() {
 	auto scrollGeometry = _scroll->geometry();
-	const auto top = _searchControls->y() + _searchControls->height();
+	const auto top = suggestionsTop();
 	const auto skip = scrollGeometry.y() - top;
 	auto wideGeometry = QRect(
 		scrollGeometry.x(),
@@ -2797,12 +2816,15 @@ void Widget::scrollToDefault(bool verytop) {
 	image.fill(Qt::transparent);
 	{
 		QPainter p(&image);
-		Ui::RenderWidget(
-			p,
-			this,
-			QPoint(),
-			QRect(0, top, wideGeometry.width(), skip));
+		if (skip > 0) {
+			Ui::RenderWidget(
+				p,
+				this,
+				QPoint(),
+				QRect(0, top, wideGeometry.width(), skip));
+		}
 		if (_chatFilters
+			&& (skip > 0)
 			&& _searchState.query.isEmpty()
 			&& !_openedForum
 			&& !_searchState.community
@@ -2827,10 +2849,11 @@ void Widget::startWidthAnimation() {
 	}
 	_widthAnimationCache = grabNonNarrowScrollFrame();
 	_scroll->hide();
-	if (_frozenAccountBar) {
+	const auto keepBars = recentChatsBarShown();
+	if (_frozenAccountBar && !keepBars) {
 		_frozenAccountBar->hide();
 	}
-	if (_chatFilters) {
+	if (_chatFilters && !keepBars) {
 		_chatFilters->hide();
 	}
 	if (_smartTabs) {
@@ -2842,12 +2865,13 @@ void Widget::startWidthAnimation() {
 void Widget::stopWidthAnimation() {
 	_widthAnimationCache = QPixmap();
 	if (!_showAnimation) {
+		const auto bars = !_suggestions || recentChatsBarShown();
 		_scroll->setVisible(!_suggestions);
 		if (_frozenAccountBar) {
-			_frozenAccountBar->setVisible(!_suggestions);
+			_frozenAccountBar->setVisible(bars);
 		}
 		if (_chatFilters) {
-			_chatFilters->setVisible(!_suggestions && !_openedForum);
+			_chatFilters->setVisible(bars && !_openedForum);
 		}
 		updateSmartTabsVisibility();
 	}
@@ -4258,6 +4282,8 @@ bool Widget::applySearchState(SearchState state) {
 			&& !_searchState.community
 			&& !searchInPeer());
 		updateControlsGeometry();
+	} else if (_recentChatsBar && queryEmptyChanged) {
+		updateControlsGeometry();
 	}
 	if (_topBarSuggestion && queryEmptyChanged) {
 		_searchStateForTopBarSuggestion.fire(!_searchState.query.isEmpty());
@@ -4726,12 +4752,9 @@ void Widget::updateControlsGeometry() {
 				&& !searchInPeer())
 				? (_chatFilters->height() * (1. - narrowRatio))
 				: 0);
+		const auto recentShown = recentChatsBarShown();
 		if (_recentChatsBar) {
-			if (!_recentChatsBar->empty()
-				&& _searchState.query.isEmpty()
-				&& !_openedForum
-				&& !_openedFolder
-				&& !_openedCommunity) {
+			if (recentShown) {
 				_recentChatsBar->show();
 				_recentChatsBar->move(0, barTop);
 				barTop += _recentChatsBar->height();
@@ -4746,16 +4769,16 @@ void Widget::updateControlsGeometry() {
 		if (scrollHeight != wasScrollHeight) {
 			controller()->floatPlayerAreaUpdated();
 		}
+		if (_suggestions) {
+			const auto top = recentShown ? scrollTop : expandedStoriesTop;
+			_suggestions->setGeometry(
+				0,
+				top,
+				scrollWidth,
+				height() - top - bottomSkip);
+		}
 	};
 	_updateScrollGeometryCached();
-
-	if (_suggestions) {
-		_suggestions->setGeometry(
-			0,
-			expandedStoriesTop,
-			scrollWidth,
-			height() - expandedStoriesTop - bottomSkip);
-	}
 
 	_inner->resize(scrollWidth, _inner->height());
 	_inner->setNarrowRatio(narrowRatio);
@@ -4928,9 +4951,7 @@ void Widget::paintEvent(QPaintEvent *e) {
 			: 0.;
 		const auto suggestionsSkip = suggestionsShown
 			* (st::topPeers.height + st::searchedBarHeight);
-		const auto top = _searchControls->y()
-			+ _searchControls->height()
-			+ suggestionsSkip;
+		const auto top = suggestionsTop() + suggestionsSkip;
 		const auto aboveBottom = above.y() + above.height();
 		if (top > aboveBottom) {
 			p.fillRect(0, aboveBottom, width(), top - aboveBottom, bg);

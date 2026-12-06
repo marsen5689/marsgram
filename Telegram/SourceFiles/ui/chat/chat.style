@@ -243,6 +243,8 @@ historyViewsSpace: 8px;
 historyViewsWidth: 20px;
 historyPinWidth: 24px;
 historyViewsTop: -15px;
+historyForwardsIcon: icon {{ "statistics/mini_stats_share", msgInDateFg }};
+historyForwardsTop: -17px;
 historyPinTop: -18px;
 historySilentWidth: 12px;
 historySilentTop: -13px;

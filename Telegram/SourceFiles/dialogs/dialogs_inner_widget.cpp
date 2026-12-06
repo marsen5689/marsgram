@@ -4916,6 +4916,8 @@ void InnerWidget::refreshEmpty() {
 		? EmptyState::NoContacts
 		: (_filterId > 0) && data->chatsList()->loaded()
 		? EmptyState::EmptyFolder
+		: (_filterId < 0) && data->chatsList()->loaded()
+		? EmptyState::EmptySmartTab
 		: EmptyState::Loading;
 	if (state == EmptyState::None) {
 		_emptyState = state;
@@ -4945,6 +4947,8 @@ void InnerWidget::refreshEmpty() {
 		? tr::lng_forum_no_topics()
 		: (state == EmptyState::EmptySavedSublists)
 		? tr::lng_no_saved_sublists()
+		: (state == EmptyState::EmptySmartTab)
+		? tr::lng_smart_tabs_no_chats()
 		: tr::lng_contacts_loading();
 	auto link = (state == EmptyState::NoContacts)
 		? tr::lng_add_contact_button()

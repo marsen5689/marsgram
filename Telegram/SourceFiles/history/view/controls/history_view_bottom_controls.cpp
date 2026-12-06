@@ -36,6 +36,42 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace HistoryView {
 
+Fn<void(QString)> SetupBotStartTokenLabel(not_null<Ui::FlatButton*> button) {
+	const auto label = Ui::CreateChild<Ui::RpWidget>(button.get());
+	label->setAttribute(Qt::WA_TransparentForMouseEvents);
+	const auto token = label->lifetime().make_state<QString>();
+	button->sizeValue(
+	) | rpl::on_next([=](QSize size) {
+		label->setGeometry(QRect(QPoint(), size));
+	}, label->lifetime());
+	label->paintRequest(
+	) | rpl::on_next([=] {
+		if (token->isEmpty()) {
+			return;
+		}
+		auto p = QPainter(label);
+		const auto &font = st::historyBotStartTokenFont;
+		const auto skip = st::historyBotStartTokenSkip;
+		const auto available = std::max(label->width() - 2 * skip, 0);
+		p.setFont(font);
+		p.setPen(st::windowSubTextFg);
+		p.drawText(
+			QRect(skip, st::historyBotStartTokenTop, available, font->height),
+			font->elided(*token, available),
+			style::al_top);
+	}, label->lifetime());
+	return [=](QString value) {
+		if (*token == value) {
+			return;
+		}
+		*token = std::move(value);
+		button->setTextMargins(token->isEmpty()
+			? QMargins()
+			: QMargins(0, -st::historyBotStartTokenShift, 0, 0));
+		label->update();
+	};
+}
+
 BottomControls::BottomControls(
 	QWidget *parent,
 	BottomControlsDescriptor descriptor)
@@ -167,6 +203,7 @@ void BottomControls::updateControlsVisibility() {
 		} else if (isMuteUnmute()) {
 			toggle(_muteUnmute.get());
 		} else if (isBotStart()) {
+			_setBotStartToken(_peer->asUser()->botInfo->startToken);
 			toggle(_botStart.get());
 		} else {
 			toggle(nullptr);
@@ -250,6 +287,7 @@ void BottomControls::setupButtons() {
 		_joinChannel->hide();
 		_muteUnmute->hide();
 		_reportMessages->hide();
+		_setBotStartToken = SetupBotStartTokenLabel(_botStart.get());
 		_unblock->setClickedCallback([=] {
 			_actionRequests.fire(BottomControlsAction::Unblock);
 		});

@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/notify/data_notify_settings.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_document_media.h"
+#include "data/data_forced_notify.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "data/data_channel.h"
@@ -173,6 +174,16 @@ base::options::toggle HideReplyButtonOption({
 	return ((threadAlert || fromAlert) && !sound.none)
 		? sound.id
 		: std::optional<DocumentId>();
+}
+
+[[nodiscard]] bool ForcedToast(not_null<Data::Thread*> thread) {
+	return !Core::App().settings().desktopNotify()
+		&& Data::ForcedNotifyFor(thread->peer());
+}
+
+[[nodiscard]] bool ForcedSound(not_null<Data::Thread*> thread) {
+	return !Core::App().settings().desktopNotify()
+		&& Data::ForcedNotifySoundFor(thread->peer());
 }
 
 [[nodiscard]] bool AllowNotificationActions(not_null<PeerData*> peer) {
@@ -367,26 +378,39 @@ System::SkipState System::computeSkipState(
 		notifySettings->request(notifyBy);
 	}
 
-	if (messageType && notifySettings->muteUnknown(thread)) {
-		return { SkipState::Unknown };
-	} else if (messageType && !notifySettings->isMuted(thread)) {
-		return withSilent(SkipState::DontSkip);
-	} else if (!notifyBy) {
-		return withSilent(
-			showForMuted ? SkipState::DontSkip : SkipState::Skip,
-			showForMuted);
-	} else if (notifySettings->muteUnknown(notifyBy)
-		|| (!messageType
-			&& notifyBy->blockStatus() == PeerData::BlockStatus::Unknown)) {
-		return withSilent(SkipState::Unknown);
-	} else if (!notifySettings->isMuted(notifyBy)
-		&& (messageType || !notifyBy->isBlocked())) {
-		return withSilent(SkipState::DontSkip);
-	} else {
-		return withSilent(
-			showForMuted ? SkipState::DontSkip : SkipState::Skip,
-			showForMuted);
+	const auto normal = [&]() -> SkipState {
+		if (messageType && notifySettings->muteUnknown(thread)) {
+			return { SkipState::Unknown };
+		} else if (messageType && !notifySettings->isMuted(thread)) {
+			return withSilent(SkipState::DontSkip);
+		} else if (!notifyBy) {
+			return withSilent(
+				showForMuted ? SkipState::DontSkip : SkipState::Skip,
+				showForMuted);
+		} else if (notifySettings->muteUnknown(notifyBy)
+			|| (!messageType
+				&& notifyBy->blockStatus()
+					== PeerData::BlockStatus::Unknown)) {
+			return withSilent(SkipState::Unknown);
+		} else if (!notifySettings->isMuted(notifyBy)
+			&& (messageType || !notifyBy->isBlocked())) {
+			return withSilent(SkipState::DontSkip);
+		} else {
+			return withSilent(
+				showForMuted ? SkipState::DontSkip : SkipState::Skip,
+				showForMuted);
+		}
+	};
+	if (!messageType || !ForcedToast(thread)) {
+		return normal();
+	} else if (ForcedSound(thread)) {
+		return { SkipState::DontSkip };
 	}
+	const auto state = normal();
+	return {
+		.value = SkipState::DontSkip,
+		.silent = (state.value != SkipState::DontSkip) || state.silent,
+	};
 }
 
 System::Timing System::countTiming(
@@ -465,7 +489,7 @@ void System::schedule(Data::ItemNotification notification) {
 			user->updateFull();
 		}
 	}
-	if (Core::App().settings().desktopNotify()
+	if ((Core::App().settings().desktopNotify() || ForcedToast(thread))
 		&& !_manager->skipToast()) {
 		registerThread(thread);
 		const auto key = NotificationInHistoryKey(notification);
@@ -725,13 +749,19 @@ void System::showNext() {
 	auto ms = crl::now(), nextAlert = crl::time(0);
 	auto alertThread = (Data::Thread*)nullptr;
 	auto alertSoundId = std::optional<DocumentId>();
+	auto alertForced = false;
 	for (auto i = _whenAlerts.begin(); i != _whenAlerts.end();) {
 		while (!i->second.empty() && i->second.begin()->first <= ms) {
 			const auto thread = i->first;
 			const auto from = i->second.begin()->second;
-			if (const auto soundId = MaybeSoundFor(thread, from)) {
+			if (ForcedSound(thread)) {
 				alertThread = thread;
-				alertSoundId = soundId;
+				alertForced = true;
+			} else if (!alertForced) {
+				if (const auto soundId = MaybeSoundFor(thread, from)) {
+					alertThread = thread;
+					alertSoundId = soundId;
+				}
 			}
 			while (!i->second.empty()
 				&& i->second.begin()->first <= ms + kMinimalAlertDelay) {
@@ -762,7 +792,7 @@ void System::showNext() {
 				}
 			}
 		}
-		if (settings.soundNotify()) {
+		if (settings.soundNotify() || alertForced) {
 			const auto owner = &alertThread->owner();
 			const auto id = owner->notifySettings().sound(alertThread).id;
 			auto volume
@@ -779,13 +809,25 @@ void System::showNext() {
 				track->playOnce(volume ? volume * 0.01 : 0);
 				Media::Player::mixer()->suppressAll(track->getLengthMs());
 				Media::Player::mixer()->scheduleFaderCallback();
-			}));
+			}), alertForced);
 		}
 	}
 
-	if (_waiters.empty()
-		|| !settings.desktopNotify()
-		|| _manager->skipToast()) {
+	if (!settings.desktopNotify()) {
+		const auto keepForced = [](auto &map) {
+			for (auto i = map.begin(); i != map.end();) {
+				if (ForcedToast(i->first)) {
+					++i;
+				} else {
+					i = map.erase(i);
+				}
+			}
+		};
+		keepForced(_waiters);
+		keepForced(_settingWaiters);
+		keepForced(_whenMaps);
+	}
+	if (_waiters.empty() || _manager->skipToast()) {
 		if (nextAlert) {
 			_waitTimer.callOnce(nextAlert - ms);
 		}
@@ -841,7 +883,8 @@ void System::showNext() {
 			break;
 		}
 		const auto notifyItem = notify->item;
-		const auto notifySilent = computeSkipState(*notify).silent;
+		const auto notifySilent = computeSkipState(*notify).silent
+			|| ForcedToast(notifyThread);
 		const auto messageType = (notify->type
 			== Data::ItemNotificationType::Message);
 		const auto isForwarded = messageType
@@ -1539,8 +1582,8 @@ void Manager::notificationActionActivated(
 	}).send();
 }
 
-void Manager::maybePlaySound(Fn<void()> playSound) {
-	if (_system->volumeSupported()) {
+void Manager::maybePlaySound(Fn<void()> playSound, bool forced) {
+	if (forced || _system->volumeSupported()) {
 		doMaybePlaySound(std::move(playSound));
 	}
 }
@@ -1574,7 +1617,7 @@ void NativeManager::doShowNotification(NotificationFields &&fields) {
 			: name;
 	};
 	const auto title = options.hideNameAndPhoto
-		? AppName.utf16()
+		? u"Marsgram"_q
 		: (scheduled && peer->isSelf())
 		? tr::lng_notification_reminder(tr::now)
 		: subWithChat();

@@ -714,6 +714,8 @@ PRIVATE
     data/data_file_origin.cpp
     data/data_file_origin.h
     data/data_flags.h
+    data/data_forced_notify.cpp
+    data/data_forced_notify.h
     data/data_game.cpp
     data/data_game.h
     data/data_ghost_read.cpp
@@ -729,6 +731,8 @@ PRIVATE
     data/data_lastseen_status.h
     data/data_location.cpp
     data/data_location.h
+    data/data_marsgram.cpp
+    data/data_marsgram.h
     data/data_media_preload.cpp
     data/data_media_preload.h
     data/data_media_rotation.cpp
@@ -1882,6 +1886,8 @@ PRIVATE
     settings/sections/settings_local_storage.h
     settings/sections/settings_main.cpp
     settings/sections/settings_main.h
+    settings/sections/settings_marsgram.cpp
+    settings/sections/settings_marsgram.h
     settings/settings_recent_searches.cpp
     settings/settings_recent_searches.h
     settings/settings_search.cpp

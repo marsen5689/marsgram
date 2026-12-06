@@ -1033,6 +1033,10 @@ historyComposeButton: FlatButton {
 		color: historyComposeButtonBgRipple;
 	}
 }
+historyBotStartTokenFont: font(11px);
+historyBotStartTokenShift: 7px;
+historyBotStartTokenTop: 27px;
+historyBotStartTokenSkip: 12px;
 historyGiftToChannel: IconButton(defaultIconButton) {
 	width: 46px;
 	height: 46px;

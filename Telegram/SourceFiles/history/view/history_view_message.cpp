@@ -56,6 +56,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat.h"
 #include "data/data_channel.h"
 #include "data/data_forum_topic.h"
+#include "data/data_marsgram.h"
 #include "data/data_message_reactions.h"
 #include "lang/lang_keys.h"
 #include "mainwidget.h"
@@ -6193,7 +6194,10 @@ bool Message::displayFastTranslate() const {
 	if ((context() != Context::History)
 		|| item->isSponsored()
 		|| !item->history()->peer->isBroadcast()
-		|| !displayFastShare()) {
+		|| !displayFastShare()
+		|| !Data::MarsgramFeatureEnabled(
+			&item->history()->session(),
+			Data::MarsgramFeature::AiTranslate)) {
 		return false;
 	} else if (!_fastTranslate) {
 		_fastTranslate = std::make_unique<FastTranslate>();

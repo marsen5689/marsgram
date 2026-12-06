@@ -215,6 +215,8 @@ private:
 	void setupMoreChatsBar();
 	void setupDownloadBar();
 	void setupRecentChatsBar();
+	[[nodiscard]] bool recentChatsBarShown() const;
+	[[nodiscard]] int suggestionsTop() const;
 	void setupSmartTabs();
 	[[nodiscard]] bool smartTabsShown() const;
 	void updateSmartTabsVisibility();

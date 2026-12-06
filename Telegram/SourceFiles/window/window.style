@@ -258,6 +258,10 @@ windowFiltersMainMenu: SideBarButton(windowFiltersButton) {
 	iconPosition: point(-1px, -1px);
 	minHeight: 54px;
 }
+windowFiltersUserpic: UserpicButton(defaultUserpicButton) {
+	size: size(windowFiltersWidth, 54px);
+	photoSize: 36px;
+}
 windowFiltersMainMenuUnread: icon {
 	{ "dialogs/dialogs_menu_unread", sideBarIconFg },
 	{ "dialogs/dialogs_menu_unread_dot", sideBarBadgeBg },

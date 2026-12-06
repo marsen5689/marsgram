@@ -967,4 +967,5 @@ restoreWindowsOfferClose: IconButton(dialogsCancelSearchInPeer) {
 dialogsSmartTabsHeight: 44px;
 dialogsSmartTabsActivePadding: margins(4px, 4px, 4px, 4px);
 dialogsSmartTabsActiveRadius: 8px;
+dialogsSmartTabsEmptyOpacity: 0.4;
 dialogsSmartTabsBadgePosition: point(-8px, -6px);

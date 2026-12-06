@@ -24,6 +24,7 @@ class VerticalLayoutReorder;
 enum class FilterIcon : uchar;
 enum class ChatsFiltersTabsMode;
 class PopupMenu;
+class UserpicButton;
 template <typename Widget>
 class SlideWrap;
 } // namespace Ui
@@ -63,6 +64,8 @@ private:
 		bool locked = false,
 		bool toBeginning = false);
 	void setupMainMenuIcon();
+	void setupUserpic();
+	void updateControlsGeometry();
 	void showMenu(QPoint position, FilterId id);
 	void scrollToButton(not_null<Ui::RpWidget*> widget);
 	void applyFilterAt(int start, int delta);
@@ -76,6 +79,7 @@ private:
 	const not_null<SessionController*> _session;
 	const not_null<Ui::RpWidget*> _parent;
 	Ui::RpWidget _outer;
+	Ui::UserpicButton *_userpic = nullptr;
 	Ui::SideBarButton _menu;
 	Ui::ScrollArea _scroll;
 	not_null<Ui::VerticalLayout*> _container;

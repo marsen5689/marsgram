@@ -305,6 +305,7 @@ private:
 		EmptyFolder,
 		EmptyForum,
 		EmptySavedSublists,
+		EmptySmartTab,
 	};
 
 	struct PinnedRow {

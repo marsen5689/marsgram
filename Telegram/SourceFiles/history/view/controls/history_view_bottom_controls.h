@@ -45,6 +45,9 @@ enum class BottomControlsAction {
 	Report,
 };
 
+[[nodiscard]] Fn<void(QString)> SetupBotStartTokenLabel(
+	not_null<Ui::FlatButton*> button);
+
 struct BottomControlsDescriptor {
 	Window::SessionController *controller = nullptr;
 	History *history = nullptr;
@@ -131,6 +134,7 @@ private:
 
 	std::unique_ptr<Ui::FlatButton> _openChatButton;
 	std::unique_ptr<Ui::RpWidget> _aboutHiddenAuthor;
+	Fn<void(QString)> _setBotStartToken;
 
 	rpl::event_stream<BottomControlsAction> _actionRequests;
 

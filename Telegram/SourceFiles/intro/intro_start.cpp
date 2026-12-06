@@ -24,8 +24,8 @@ StartWidget::StartWidget(
 	not_null<Data*> data)
 : Step(parent, account, data, true) {
 	setMouseTracking(true);
-	setTitleText(rpl::single(u"Telegram Desktop"_q));
-	setDescriptionText(tr::lng_intro_about());
+	setTitleText(rpl::single(u"Marsgram"_q));
+	setDescriptionText(tr::lng_marsgram_intro_about());
 	show();
 }
 

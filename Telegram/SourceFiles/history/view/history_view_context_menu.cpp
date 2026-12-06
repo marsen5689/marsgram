@@ -86,6 +86,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_media_types.h"
 #include "data/data_poll.h"
 #include "data/data_forum_topic.h"
+#include "data/data_marsgram.h"
 #include "data/data_session.h"
 #include "data/data_stories.h"
 #include "data/data_groups.h"
@@ -1933,15 +1934,19 @@ void FillContextMenuItems(
 							list->hasCopyRestriction(view->data())));
 					}
 				}, &st::menuIconTranslate);
-				result->addAction(tr::lng_context_translate_ai(tr::now), [=] {
-					if (const auto item = owner->message(itemId)) {
-						Controls::ShowAiTranslateBox(
-							list->controller()->uiShow(),
-							&item->history()->session(),
-							translate,
-							list->hasCopyRestriction(item));
-					}
-				}, &st::menuIconTranslate);
+				if (Data::MarsgramFeatureEnabled(
+						&owner->session(),
+						Data::MarsgramFeature::AiTranslate)) {
+					result->addAction(tr::lng_context_translate_ai(tr::now), [=] {
+						if (const auto item = owner->message(itemId)) {
+							Controls::ShowAiTranslateBox(
+								list->controller()->uiShow(),
+								&item->history()->session(),
+								translate,
+								list->hasCopyRestriction(item));
+						}
+					}, &st::menuIconTranslate);
+				}
 			}
 		}
 	}

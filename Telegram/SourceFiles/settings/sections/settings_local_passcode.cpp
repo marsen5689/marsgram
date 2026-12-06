@@ -155,7 +155,7 @@ void LocalPasscodeEnter::setupContent() {
 
 	addDescription(tr::lng_passcode_about1());
 	Ui::AddSkip(content);
-	addDescription(tr::lng_passcode_about2());
+	addDescription(tr::lng_marsgram_passcode_about2());
 
 	Ui::AddSkip(content, st::settingLocalPasscodeDescriptionBottomSkip);
 
@@ -441,7 +441,7 @@ void BuildManageContent(SectionBuilder &builder) {
 					ctx.container,
 					rpl::combine(
 						tr::lng_passcode_about1(),
-						tr::lng_passcode_about3()
+						tr::lng_marsgram_passcode_about3()
 					) | rpl::map([](const QString &s1, const QString &s2) {
 						return s1 + "\n\n" + s2;
 					}),

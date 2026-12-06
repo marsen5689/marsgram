@@ -10,7 +10,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_chat_filters.h"
 #include "apiwrap.h"
 #include "boxes/filters/edit_filter_box.h"
-#include "boxes/filters/smart_tabs_box.h"
 #include "boxes/premium_limits_box.h"
 #include "boxes/premium_preview_box.h"
 #include "core/application.h"
@@ -1197,28 +1196,6 @@ void BuildViewSection(SectionBuilder &builder) {
 	});
 }
 
-void BuildSmartTabsSection(SectionBuilder &builder) {
-	const auto controller = builder.controller();
-
-	builder.addSkip();
-	builder.addSubsectionTitle({
-		.id = u"folders/smart_tabs"_q,
-		.title = tr::lng_smart_tabs_title(),
-		.keywords = { u"tabs"_q, u"sort"_q, u"smart"_q },
-	});
-	builder.addButton({
-		.id = u"folders/smart_tabs_settings"_q,
-		.title = tr::lng_smart_tabs_settings(),
-		.icon = { &st::menuIconShowAll },
-		.onClick = [=] {
-			controller->show(Box(SmartTabsBox, controller));
-		},
-		.keywords = { u"tabs"_q, u"sort"_q, u"smart"_q },
-	});
-	builder.addSkip();
-	builder.addDividerText(tr::lng_smart_tabs_about_short());
-}
-
 class Folders : public Section<Folders> {
 public:
 	Folders(
@@ -1285,7 +1262,6 @@ void Folders::setupContent() {
 		BuildFoldersListSection(builder, state.get());
 		BuildTagsSection(builder, state.get());
 		BuildViewSection(builder);
-		BuildSmartTabsSection(builder);
 
 		std::move(showFinished) | rpl::on_next([=] {
 			for (const auto &[id, entry] : *highlights) {

@@ -8,10 +8,22 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/ui/dialogs_recent_chats_bar.h"
 
 #include "data/components/recent_peers.h"
+#include "data/data_changes.h"
+#include "data/data_marsgram.h"
 #include "data/data_peer.h"
+#include "data/data_session.h"
+#include "dialogs/dialogs_common.h"
+#include "history/history.h"
+#include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "settings/sections/settings_marsgram.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/widgets/popup_menu.h"
 #include "ui/painter.h"
+#include "window/window_session_controller.h"
 #include "styles/style_dialogs.h"
+#include "styles/style_dialogs_layout.h"
+#include "styles/style_menu_icons.h"
 #include "styles/style_widgets.h"
 
 #include <QtWidgets/QApplication>
@@ -19,32 +31,227 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Dialogs {
 namespace {
 
-constexpr auto kBarHeight = 54;
-constexpr auto kAvatarSize = 42;
-constexpr auto kAvatarTop = (kBarHeight - kAvatarSize) / 2;
-constexpr auto kAvatarSpacing = 14;
-constexpr auto kSidePadding = 12;
 constexpr auto kMaxItems = 20;
+constexpr auto kMaxHidden = 100;
+constexpr auto kMaxCounter = 99;
+
+using Metrics = RecentChatsBar::Metrics;
+
+// All the sizes in the style are given for the default userpic size,
+// for another one everything is scaled together with the userpic.
+[[nodiscard]] Metrics ComputeMetrics(int size) {
+	const auto photo = style::ConvertScale(size);
+	const auto ratio = photo / float64(st::recentChatsPhotoSize);
+	const auto scaled = [&](int value) {
+		return std::max(int(base::SafeRound(value * ratio)), 1);
+	};
+	const auto &font = st::recentChatsBadgeFont;
+	return {
+		.height = scaled(st::recentChatsBarHeight),
+		.photo = photo,
+		.skip = scaled(st::recentChatsPhotoSkip),
+		.padding = scaled(st::recentChatsPadding),
+		.badge = scaled(st::recentChatsBadgeHeight),
+		.badgePadding = scaled(st::recentChatsBadgePadding),
+		.badgeShift = scaled(st::recentChatsBadgeShift),
+		.badgeIcon = scaled(st::recentChatsBadgeIconSize),
+		.mark = scaled(st::recentChatsUnreadMarkSize),
+		.pin = scaled(st::recentChatsPinSize),
+		.pinIcon = scaled(st::recentChatsPinIconSize),
+		.font = style::font(
+			scaled(font->size()),
+			font->flags(),
+			font->family()),
+	};
+}
+
+[[nodiscard]] BadgesState ComputeBadges(not_null<PeerData*> peer) {
+	if (const auto history = peer->owner().historyLoaded(peer)) {
+		return history->chatListBadgesState();
+	}
+	return {};
+}
+
+[[nodiscard]] QString CounterText(int count) {
+	return (count > kMaxCounter)
+		? (QString::number(kMaxCounter) + '+')
+		: QString::number(count);
+}
+
+// A rounded badge with an outline of the bar background, so it stays
+// readable over any userpic.
+void PaintBadgeBg(QPainter &p, QRect rect, const style::color &bg) {
+	const auto outline = st::recentChatsBadgeOutline;
+	const auto outer = rect.marginsAdded(
+		{ outline, outline, outline, outline });
+	const auto radius = rect.height() / 2.;
+	p.setPen(Qt::NoPen);
+	p.setBrush(st::dialogsBg);
+	p.drawRoundedRect(outer, radius + outline, radius + outline);
+	p.setBrush(bg);
+	p.drawRoundedRect(rect, radius, radius);
+}
+
+void PaintBadgeIcon(
+		QPainter &p,
+		QRect rect,
+		const style::icon &icon,
+		int size) {
+	const auto scale = size / float64(std::max(icon.width(), 1));
+	p.save();
+	p.translate(
+		rect.x() + (rect.width() - size) / 2.,
+		rect.y() + (rect.height() - size) / 2.);
+	p.scale(scale, scale);
+	icon.paint(p, 0, 0, icon.width());
+	p.restore();
+}
+
+// Bottom right: unread counter (or the unread mark), bottom left: pin,
+// top right: unread mention, top left: unread reaction.
+//
+// The badges of one row share the width of the userpic with the shifts,
+// keeping at least the outline width between them. A wide counter takes
+// its place first: the pin beside it becomes smaller and it is skipped
+// when even the smallest one doesn't fit, so the badges never overlap.
+void PaintBadges(
+		QPainter &p,
+		const Metrics &m,
+		BadgesState badges,
+		bool pinned,
+		int x,
+		int y) {
+	if (badges.empty() && !pinned) {
+		return;
+	}
+	auto hq = PainterHighQualityEnabler(p);
+	const auto gap = st::recentChatsBadgeOutline;
+	const auto height = m.badge;
+	const auto left = x - m.badgeShift;
+	const auto right = x + m.photo + m.badgeShift;
+	const auto top = y - m.badgeShift;
+	const auto bottom = y + m.photo + m.badgeShift;
+	const auto full = right - left;
+	const auto unreadBg = [&] {
+		return badges.unreadMuted
+			? st::dialogsUnreadBgMuted
+			: st::dialogsUnreadBg;
+	};
+	auto pin = pinned ? m.pin : 0;
+	if (badges.unread && badges.unreadCounter > 0) {
+		const auto text = CounterText(badges.unreadCounter);
+		const auto textWidth = m.font->width(text);
+		const auto narrow = std::max(textWidth + 2 * gap, height);
+		if (pin > 0) {
+			pin = std::min(pin, full - gap - narrow);
+			if (pin < m.badgeIcon) {
+				pin = 0;
+			}
+		}
+		const auto available = (pin > 0) ? (full - gap - pin) : full;
+		const auto width = std::min(
+			std::max(textWidth + 2 * m.badgePadding, height),
+			available);
+		const auto rect = QRect(right - width, bottom - height, width, height);
+		PaintBadgeBg(p, rect, unreadBg());
+		p.setFont(m.font);
+		p.setPen(st::dialogsUnreadFg);
+		p.drawText(rect, text, style::al_center);
+	} else if (badges.unread) {
+		const auto rect = QRect(
+			right - height + (height - m.mark) / 2,
+			bottom - height + (height - m.mark) / 2,
+			m.mark,
+			m.mark);
+		PaintBadgeBg(p, rect, unreadBg());
+	}
+	if (pin > 0) {
+		const auto rect = QRect(left, bottom - pin, pin, pin);
+		PaintBadgeBg(p, rect, st::dialogsBg);
+		PaintBadgeIcon(
+			p,
+			rect,
+			st::dialogsPinnedIcon.icon,
+			(m.pinIcon * pin) / m.pin);
+	}
+	if (badges.mention) {
+		const auto rect = QRect(right - height, top, height, height);
+		PaintBadgeBg(
+			p,
+			rect,
+			badges.mentionMuted ? st::dialogsUnreadBgMuted : st::dialogsUnreadBg);
+		PaintBadgeIcon(
+			p,
+			rect,
+			st::dialogsUnreadMentionBadge.icon,
+			m.badgeIcon);
+	}
+	const auto bothFit = (2 * height + gap <= full);
+	if (badges.reaction && (bothFit || !badges.mention)) {
+		const auto rect = QRect(left, top, height, height);
+		PaintBadgeBg(
+			p,
+			rect,
+			badges.reactionMuted ? st::dialogsUnreadBgMuted : st::dialogsDraftFg);
+		PaintBadgeIcon(
+			p,
+			rect,
+			st::dialogsUnreadReactionBadge.icon,
+			m.badgeIcon);
+	}
+}
 
 } // namespace
 
 RecentChatsBar::RecentChatsBar(
 	QWidget *parent,
-	not_null<Main::Session*> session)
+	not_null<Window::SessionController*> controller)
 : RpWidget(parent)
-, _session(session) {
-	resize(width(), kBarHeight);
+, _controller(controller)
+, _session(&controller->session())
+, _pinned(Data::RecentChatsPinned(_session))
+, _hidden(Data::RecentChatsHidden(_session)) {
 	setMouseTracking(true);
+
+	Data::RecentChatsPhotoSizeValue(
+		_session
+	) | rpl::on_next([=](int size) {
+		applyPhotoSize(size);
+	}, lifetime());
+
+	for (const auto &peerId : _pinned) {
+		const auto peer = _session->data().peer(peerId);
+		peer->loadUserpic();
+		_items.push_back({ peer, {} });
+	}
+
+	using Feature = Data::MarsgramFeature;
+	Data::MarsgramFeatureValue(
+		_session,
+		Feature::RecentChatsBar
+	) | rpl::on_next([=](bool enabled) {
+		_enabled = enabled;
+		refreshEmpty();
+	}, lifetime());
+
+	Data::MarsgramFeatureValue(
+		_session,
+		Feature::RecentChatsBadges
+	) | rpl::on_next([=](bool enabled) {
+		_badges = enabled;
+		update();
+	}, lifetime());
 
 	const auto &recent = _session->recentPeers().list();
 	for (const auto &peer : ranges::views::reverse(recent)) {
-		pushPeer(peer);
+		addPeer(peer);
 	}
+	refreshEmpty();
 
 	_session->recentPeers().updates(
 	) | rpl::on_next([=] {
 		for (const auto &peer : ranges::views::reverse(_session->recentPeers().list())) {
-			pushPeer(peer);
+			addPeer(peer);
 		}
 	}, lifetime());
 
@@ -52,6 +259,52 @@ RecentChatsBar::RecentChatsBar(
 	) | rpl::on_next([=] {
 		update();
 	}, lifetime());
+
+	using HistoryFlag = Data::HistoryUpdate::Flag;
+	_session->changes().historyUpdates(
+		HistoryFlag::UnreadView
+		| HistoryFlag::UnreadMentions
+		| HistoryFlag::UnreadReactions
+	) | rpl::filter([=](const Data::HistoryUpdate &update) {
+		return hasPeer(update.history->peer);
+	}) | rpl::on_next([=] {
+		update();
+	}, lifetime());
+
+	_session->changes().peerUpdates(
+		Data::PeerUpdate::Flag::Notifications
+	) | rpl::filter([=](const Data::PeerUpdate &update) {
+		return hasPeer(update.peer);
+	}) | rpl::on_next([=] {
+		update();
+	}, lifetime());
+}
+
+bool RecentChatsBar::hasPeer(not_null<PeerData*> peer) const {
+	return ranges::contains(_items, peer, &Item::peer);
+}
+
+bool RecentChatsBar::isPinned(not_null<PeerData*> peer) const {
+	return ranges::contains(_pinned, peer->id);
+}
+
+void RecentChatsBar::refreshEmpty() {
+	_empty = !_enabled || _items.empty();
+}
+
+void RecentChatsBar::applyPhotoSize(int size) {
+	_metrics = ComputeMetrics(size);
+	resize(width(), _metrics.height);
+	_scrollX = std::clamp(_scrollX, 0, maxScrollX());
+	update();
+}
+
+int RecentChatsBar::photoTop() const {
+	return (_metrics.height - _metrics.photo) / 2;
+}
+
+int RecentChatsBar::itemLeft(int index) const {
+	return _metrics.padding + index * (_metrics.photo + _metrics.skip);
 }
 
 RecentChatsBar::~RecentChatsBar() {
@@ -59,22 +312,111 @@ RecentChatsBar::~RecentChatsBar() {
 }
 
 void RecentChatsBar::pushPeer(not_null<PeerData*> peer) {
+	const auto i = ranges::find(_hidden, peer->id);
+	if (i != end(_hidden)) {
+		_hidden.erase(i);
+		Data::SetRecentChatsHidden(_session, _hidden);
+	}
+	addPeer(peer);
+}
+
+// Pinned chats always occupy the start of the bar in the order they were
+// pinned, the rest follow sorted by the last use. Chats removed from the
+// bar stay hidden until they are opened again, so they are skipped here
+// when the bar is filled from the list of recent peers.
+void RecentChatsBar::addPeer(not_null<PeerData*> peer) {
+	if (ranges::contains(_hidden, peer->id)) {
+		return;
+	}
 	peer->loadUserpic();
 
-	const auto it = ranges::find(_items, peer, &Item::peer);
-	if (it != _items.end()) {
-		auto item = std::move(*it);
-		_items.erase(it);
-		_items.insert(_items.begin(), std::move(item));
-	} else {
-		if (int(_items.size()) >= kMaxItems) {
+	if (!isPinned(peer)) {
+		const auto pinned = int(_pinned.size());
+		auto item = Item{ peer, {} };
+		const auto i = ranges::find(_items, peer, &Item::peer);
+		if (i != end(_items)) {
+			item = std::move(*i);
+			_items.erase(i);
+		} else if (int(_items.size()) - pinned >= kMaxItems) {
 			_items.pop_back();
 		}
-		_items.insert(_items.begin(), { peer, {} });
+		_items.insert(begin(_items) + pinned, std::move(item));
 	}
 
-	_empty = _items.empty();
+	refreshEmpty();
 	scrollToStart();
+	update();
+}
+
+void RecentChatsBar::togglePinned(not_null<PeerData*> peer) {
+	const auto i = ranges::find(_items, peer, &Item::peer);
+	if (i == end(_items)) {
+		return;
+	}
+	auto item = std::move(*i);
+	_items.erase(i);
+	const auto j = ranges::find(_pinned, peer->id);
+	const auto pin = (j == end(_pinned));
+	if (pin) {
+		_pinned.push_back(peer->id);
+	} else {
+		_pinned.erase(j);
+	}
+	const auto position = int(_pinned.size()) - (pin ? 1 : 0);
+	_items.insert(begin(_items) + position, std::move(item));
+	while (int(_items.size()) - int(_pinned.size()) > kMaxItems) {
+		_items.pop_back();
+	}
+	Data::SetRecentChatsPinned(_session, _pinned);
+	itemsChanged();
+}
+
+void RecentChatsBar::removePeer(not_null<PeerData*> peer) {
+	const auto i = ranges::find(_items, peer, &Item::peer);
+	if (i != end(_items)) {
+		_items.erase(i);
+	}
+	const auto j = ranges::find(_pinned, peer->id);
+	if (j != end(_pinned)) {
+		_pinned.erase(j);
+		Data::SetRecentChatsPinned(_session, _pinned);
+	}
+	hidePeer(peer->id);
+	Data::SetRecentChatsHidden(_session, _hidden);
+	itemsChanged();
+}
+
+void RecentChatsBar::clearUnpinned() {
+	for (const auto &peer : _session->recentPeers().list()) {
+		if (!isPinned(peer)) {
+			hidePeer(peer->id);
+		}
+	}
+	const auto from = begin(_items) + int(_pinned.size());
+	for (auto i = from; i != end(_items); ++i) {
+		hidePeer(i->peer->id);
+	}
+	_items.erase(from, end(_items));
+	Data::SetRecentChatsHidden(_session, _hidden);
+	itemsChanged();
+}
+
+void RecentChatsBar::hidePeer(PeerId peerId) {
+	if (ranges::contains(_hidden, peerId)) {
+		return;
+	}
+	_hidden.push_back(peerId);
+	if (int(_hidden.size()) > kMaxHidden) {
+		_hidden.erase(begin(_hidden));
+	}
+}
+
+void RecentChatsBar::itemsChanged() {
+	_hoveredIndex = _pressedIndex = -1;
+	setCursor(style::cur_default);
+	Ui::Tooltip::Hide();
+	_scrollX = std::clamp(_scrollX, 0, maxScrollX());
+	refreshEmpty();
 	update();
 }
 
@@ -82,9 +424,9 @@ int RecentChatsBar::contentWidth() const {
 	if (_items.empty()) {
 		return 0;
 	}
-	return kSidePadding * 2
-		+ int(_items.size()) * (kAvatarSize + kAvatarSpacing)
-		- kAvatarSpacing;
+	return _metrics.padding * 2
+		+ int(_items.size()) * (_metrics.photo + _metrics.skip)
+		- _metrics.skip;
 }
 
 int RecentChatsBar::maxScrollX() const {
@@ -96,14 +438,16 @@ void RecentChatsBar::scrollToStart() {
 }
 
 int RecentChatsBar::itemAt(QPoint pos) const {
-	if (pos.y() < kAvatarTop || pos.y() > kAvatarTop + kAvatarSize) {
+	const auto size = _metrics.photo;
+	const auto photoTop = this->photoTop();
+	if (pos.y() < photoTop || pos.y() > photoTop + size) {
 		return -1;
 	}
-	const auto radius = kAvatarSize / 2;
-	const auto cy = kAvatarTop + radius;
+	const auto radius = size / 2;
+	const auto cy = photoTop + radius;
 	for (auto i = 0; i != int(_items.size()); ++i) {
-		const auto rawX = kSidePadding + i * (kAvatarSize + kAvatarSpacing) - _scrollX;
-		const auto x = rtl() ? (width() - rawX - kAvatarSize) : rawX;
+		const auto rawX = itemLeft(i) - _scrollX;
+		const auto x = rtl() ? (width() - rawX - size) : rawX;
 		const auto cx = x + radius;
 		const auto dx = pos.x() - cx;
 		const auto dy = pos.y() - cy;
@@ -124,22 +468,27 @@ void RecentChatsBar::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
+	const auto size = _metrics.photo;
+	const auto reach = _metrics.badgeShift
+		+ st::recentChatsBadgeOutline
+		+ _metrics.padding;
 	for (auto i = 0; i != int(_items.size()); ++i) {
-		const auto rawX = kSidePadding + i * (kAvatarSize + kAvatarSpacing) - _scrollX;
-		const auto x = rtl() ? (width() - rawX - kAvatarSize) : rawX;
-		if (x + kAvatarSize < 0 || x > width()) {
+		const auto rawX = itemLeft(i) - _scrollX;
+		const auto x = rtl() ? (width() - rawX - size) : rawX;
+		if (x + size + reach < 0 || x - reach > width()) {
 			continue;
 		}
-		const auto y = kAvatarTop;
+		const auto y = photoTop();
 		auto &item = _items[i];
-		item.peer->paintUserpicLeft(p, item.userpicView, rawX, y, width(), kAvatarSize);
+		item.peer->paintUserpicLeft(p, item.userpicView, rawX, y, width(), size);
 
-		if (i == _hoveredIndex) {
-			auto hq = PainterHighQualityEnabler(p);
-			p.setPen(QPen(st::dialogsBgActive, 2));
-			p.setBrush(Qt::NoBrush);
-			p.drawEllipse(QRectF(x - 1, y - 1, kAvatarSize + 2, kAvatarSize + 2));
-		}
+		PaintBadges(
+			p,
+			_metrics,
+			_badges ? ComputeBadges(item.peer) : BadgesState(),
+			isPinned(item.peer),
+			x,
+			y);
 	}
 }
 
@@ -246,6 +595,57 @@ void RecentChatsBar::wheelEvent(QWheelEvent *e) {
 
 void RecentChatsBar::resizeEvent(QResizeEvent *e) {
 	_scrollX = std::clamp(_scrollX, 0, maxScrollX());
+}
+
+void RecentChatsBar::contextMenuEvent(QContextMenuEvent *e) {
+	_menu = nullptr;
+	const auto index = itemAt(e->pos());
+	if (index < 0) {
+		return;
+	}
+	Ui::Tooltip::Hide();
+	const auto peer = _items[index].peer;
+	const auto pinned = isPinned(peer);
+	const auto controller = _controller;
+	const auto session = _session;
+	const auto weak = base::make_weak(this);
+	_menu = base::make_unique_q<Ui::PopupMenu>(
+		this,
+		st::popupMenuWithIcons);
+	_menu->addAction(
+		(pinned
+			? tr::lng_context_unpin_from_top(tr::now)
+			: tr::lng_context_pin_to_top(tr::now)),
+		crl::guard(this, [=] { togglePinned(peer); }),
+		pinned ? &st::menuIconUnpin : &st::menuIconPin);
+	_menu->addAction(
+		tr::lng_recent_remove(tr::now),
+		crl::guard(this, [=] { removePeer(peer); }),
+		&st::menuIconDelete);
+	_menu->addAction(tr::lng_profile_clear_history(tr::now), [=] {
+		controller->show(Ui::MakeConfirmBox({
+			.text = tr::lng_marsgram_recent_clear_sure(tr::now),
+			.confirmed = [=](Fn<void()> close) {
+				if (const auto strong = weak.get()) {
+					strong->clearUnpinned();
+				}
+				close();
+			},
+			.confirmText = tr::lng_recent_clear(tr::now),
+		}));
+	}, &st::menuIconClear);
+	_menu->addAction(tr::lng_menu_settings(tr::now), [=] {
+		controller->showSettings(Settings::MarsgramId());
+	}, &st::menuIconSettings);
+	_menu->addSeparator();
+	_menu->addAction(tr::lng_marsgram_recent_disable(tr::now), [=] {
+		Data::SetMarsgramFeatureEnabled(
+			session,
+			Data::MarsgramFeature::RecentChatsBar,
+			false);
+	}, &st::menuIconCancel);
+	_menu->popup(e->globalPos());
+	e->accept();
 }
 
 } // namespace Dialogs

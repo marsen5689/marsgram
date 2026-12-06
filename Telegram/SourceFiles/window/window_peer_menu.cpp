@@ -77,6 +77,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_updates.h"
 #include "mtproto/mtproto_config.h"
 #include "history/history.h"
+#include "history/history_item.h"
 #include "history/history_item_helpers.h" // GetErrorForSending.
 #include "history/history_item_components.h"
 #include "history/view/controls/history_view_forward_panel.h"
@@ -115,7 +116,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
+#include "data/data_drafts.h"
+#include "data/data_forced_notify.h"
 #include "data/data_ghost_read.h"
+#include "data/data_marsgram.h"
+#include "data/data_media_types.h"
 #include "data/data_histories.h"
 #include "data/data_chat_filters.h"
 #include "data/data_peer_values.h"
@@ -312,6 +317,8 @@ private:
 	void addToggleFolder();
 	void addToggleUnreadMark();
 	void addSendReadReceipt();
+	void addJumpToStart();
+	void addToggleForcedNotify();
 	void addToggleArchive();
 	void addClearHistory();
 	void addDeleteChat();
@@ -751,6 +758,66 @@ void Filler::addSendReadReceipt() {
 			Data::SendReadReceiptManually(strong);
 		}
 	}, &st::menuIconStealth);
+}
+
+void Filler::addJumpToStart() {
+	const auto history = _request.key.history();
+	if (!history
+		|| !Data::MarsgramFeatureEnabled(
+			&history->session(),
+			Data::MarsgramFeature::JumpToStart)) {
+		return;
+	}
+	const auto weak = base::make_weak(_controller);
+	_addAction(tr::lng_context_jump_to_start(tr::now), [=] {
+		const auto telegramLaunched = QDate(2013, 8, 1);
+		const auto open = [=](not_null<PeerData*> peer, MsgId id) {
+			if (const auto strong = weak.get()) {
+				strong->showPeerHistory(
+					peer,
+					SectionShow::Way::Forward,
+					id);
+			}
+		};
+		history->session().api().resolveJumpToDate(
+			history,
+			telegramLaunched,
+			open);
+	}, &st::menuIconJumpToStart);
+}
+
+void Filler::addToggleForcedNotify() {
+	const auto history = _request.key.history();
+	if (!history
+		|| history->peer->isSelf()
+		|| !Data::MarsgramFeatureEnabled(
+			&history->session(),
+			Data::MarsgramFeature::ForcedNotify)) {
+		return;
+	}
+	const auto peer = history->peer;
+	const auto forced = Data::ForcedNotifyHasPeer(peer);
+	const auto text = tr::lng_context_forced_notify(tr::now);
+	auto make = [=](not_null<Ui::PopupMenu*> menu) {
+		auto item = base::make_unique_q<Menu::ItemWithCheck>(
+			menu->menu(),
+			menu->st().menu,
+			Ui::Menu::CreateAction(menu->menu().get(), text, [] {}),
+			nullptr,
+			nullptr);
+		item->init(forced);
+		item->checkView()->checkedChanges(
+		) | rpl::on_next([=](bool checked) {
+			Data::SetForcedNotifyPeer(peer, checked);
+		}, item->lifetime());
+		return item;
+	};
+	_addAction({
+		.text = text,
+		.handler = [=] { Data::SetForcedNotifyPeer(peer, !forced); },
+		.icon = forced ? &st::menuIconNotifications : nullptr,
+		.make = std::move(make),
+	});
 }
 
 void Filler::addNewWindow(bool addSeparator) {
@@ -1938,6 +2005,8 @@ void Filler::fillContextMenuActions() {
 }
 
 void Filler::fillHistoryActions() {
+	addJumpToStart();
+	addToggleForcedNotify();
 	addToggleMuteSubmenu(true);
 	addCreateTopic();
 	addInfo();
@@ -3106,6 +3175,187 @@ base::weak_qptr<Ui::BoxContent> ShowChooseRecipientBox(
 		typesRestriction));
 }
 
+namespace {
+
+[[nodiscard]] bool HasForwardMedia(not_null<HistoryItem*> item) {
+	const auto media = item->media();
+	return media && !media->webpage();
+}
+
+void SendTextsTo(
+		not_null<Data::Thread*> thread,
+		const std::vector<TextWithTags> &texts,
+		Api::SendOptions options) {
+	auto &api = thread->session().api();
+	for (const auto &text : texts) {
+		auto message = Api::MessageToSend(Api::SendAction(thread, options));
+		message.textWithTags = text;
+		message.action.clearDraft = false;
+		api.sendMessage(std::move(message));
+	}
+}
+
+// Messages without media are forwarded as usual, from messages with media
+// only the text is sent, as a new message, because a forwarded message
+// can't be stripped of its media. The comment goes first in both cases,
+// the texts go after the forwarded messages.
+void ForwardWithoutMedia(
+		std::shared_ptr<ChatHelpers::Show> show,
+		not_null<History*> history,
+		const MessageIdsList &msgIds,
+		std::vector<not_null<Data::Thread*>> threads,
+		Fn<bool()> checkPaid,
+		TextWithTags comment,
+		Api::SendOptions options,
+		Data::ForwardOptions forwardOptions) {
+	const auto items = history->owner().idsToItems(msgIds);
+	if (items.empty() || threads.empty()) {
+		return;
+	}
+	const auto dropCaptions
+		= (forwardOptions == Data::ForwardOptions::NoNamesAndCaptions);
+	auto plain = MessageIdsList();
+	auto texts = std::vector<TextWithTags>();
+	for (const auto &item : items) {
+		if (!HasForwardMedia(item)) {
+			plain.push_back(item->fullId());
+		} else if (!dropCaptions) {
+			const auto text = item->originalText();
+			if (!text.text.isEmpty()) {
+				texts.push_back({
+					text.text,
+					TextUtilities::ConvertEntitiesToTextTags(text.entities),
+				});
+			}
+		}
+	}
+	if (plain.empty() && texts.empty() && comment.text.isEmpty()) {
+		show->showToast(tr::lng_marsgram_forward_no_text(tr::now));
+		return;
+	} else if (!plain.empty()) {
+		auto proceeded = false;
+		const auto check = [&] {
+			proceeded = checkPaid();
+			return proceeded;
+		};
+		const auto forward = ShareBox::DefaultForwardCallback(
+			show,
+			history,
+			plain);
+		forward(
+			base::duplicate(threads),
+			check,
+			std::move(comment),
+			options,
+			forwardOptions);
+		if (proceeded) {
+			for (const auto &thread : threads) {
+				SendTextsTo(thread, texts, options);
+			}
+		}
+		return;
+	}
+	const auto error = GetErrorForSending(
+		threads,
+		{ .forward = &items, .text = &comment });
+	if (error.error) {
+		show->showBox(MakeSendErrorBox(error, threads.size() > 1));
+		return;
+	} else if (!checkPaid()) {
+		return;
+	}
+	if (!comment.text.isEmpty()) {
+		texts.insert(begin(texts), std::move(comment));
+	}
+	for (const auto &thread : threads) {
+		SendTextsTo(thread, texts, options);
+	}
+	auto phrase = rpl::variable<TextWithEntities>(
+		ChatHelpers::ForwardedMessagePhrase({
+			.toCount = threads.size(),
+			.singleMessage = (msgIds.size() <= 1),
+			.to1 = threads.front()->peer().get(),
+			.to2 = (threads.size() > 1) ? threads[1]->peer().get() : nullptr,
+		})).current();
+	show->hideLayer();
+	if (!phrase.empty()) {
+		show->showToast(std::move(phrase));
+	}
+}
+
+// With a single chosen chat the instant forward box doesn't send anything:
+// it opens the chat with the forward draft (respecting the chosen options)
+// and puts the comment to the message field, so the user checks and sends
+// everything from the chat itself, like after the usual forward. The window
+// lookup mirrors the one used for the "Chosen a single" callback.
+// A text already typed in that chat is kept with its formatting, reply and
+// link preview, the comment is appended to it on a new line. The field of
+// an opened chat is saved to the local draft first, otherwise the latest
+// typed text wouldn't be there yet.
+bool OpenForwardDraft(
+		not_null<Data::Thread*> thread,
+		Data::ForwardDraft &&draft,
+		TextWithTags comment) {
+	const auto peer = thread->peer();
+	const auto id = SeparateId(
+		((peer->isForum() && !peer->useSubsectionTabs())
+			? SeparateType::Forum
+			: SeparateType::Chat),
+		thread);
+	auto controller = Core::App().windowFor(id);
+	if (!controller) {
+		return false;
+	} else if (controller->maybeSession() != &peer->session()) {
+		controller = Core::App().ensureSeparateWindowFor(id);
+		if (controller->maybeSession() != &peer->session()) {
+			return false;
+		}
+	}
+	const auto content = controller->sessionController()->content();
+	if (!content->setForwardDraft(thread, std::move(draft))) {
+		return false;
+	} else if (comment.text.isEmpty()) {
+		return true;
+	}
+	Core::App().materializeLocalDrafts();
+	const auto history = thread->owningHistory();
+	const auto topicRootId = thread->topicRootId();
+	const auto monoforumPeerId = thread->monoforumPeerId();
+	const auto typed = history->localDraft(topicRootId, monoforumPeerId);
+	auto text = typed ? typed->textWithTags : TextWithTags();
+	auto reply = typed
+		? typed->reply
+		: FullReplyTo{
+			.topicRootId = topicRootId,
+			.monoforumPeerId = monoforumPeerId,
+		};
+	auto suggest = typed ? typed->suggest : SuggestOptions();
+	auto webpage = typed ? typed->webpage : Data::WebPageDraft();
+	if (!text.text.isEmpty()) {
+		text.text.append('\n');
+	}
+	const auto shift = int(text.text.size());
+	text.text.append(comment.text);
+	text.tags.reserve(text.tags.size() + comment.tags.size());
+	for (auto tag : comment.tags) {
+		tag.offset += shift;
+		text.tags.push_back(std::move(tag));
+	}
+	const auto length = int(text.text.size());
+	history->setLocalDraft(std::make_unique<Data::Draft>(
+		text,
+		std::move(reply),
+		std::move(suggest),
+		MessageCursor{ length, length, Ui::kQFixedMax },
+		std::move(webpage)));
+	history->session().changes().entryUpdated(
+		thread,
+		Data::EntryUpdate::Flag::LocalDraftSet);
+	return true;
+}
+
+} // namespace
+
 base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		std::shared_ptr<ChatHelpers::Show> show,
 		Data::ForwardDraft &&draft,
@@ -3129,6 +3379,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	if (msgIds.empty()) {
 		return nullptr;
 	}
+	const auto hasMedia = ranges::any_of(itemsList, HasForwardMedia);
 	const auto suggestedChannel = [&]() -> ChannelData* {
 		const auto peer = itemsList.front()->history()->peer;
 		return peer->amMonoforumAdmin() ? peer->monoforumBroadcast() : nullptr;
@@ -3170,6 +3421,12 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		void setForwardOptions(Ui::ForwardOptions forwardOptions) {
 			_forwardOptions = forwardOptions;
 		}
+		[[nodiscard]] bool sendMedia() const {
+			return _sendMedia;
+		}
+		void setSendMedia(bool sendMedia) {
+			_sendMedia = sendMedia;
+		}
 
 		not_null<PeerListContent*> peerListContent() const {
 			return PeerListBox::content();
@@ -3186,6 +3443,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		rpl::event_stream<> _focusRequests;
 		Ui::ForwardOptions _forwardOptions;
 		FilterId _filterId = 0;
+		bool _sendMedia = true;
 
 	};
 
@@ -3236,7 +3494,8 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 
 		Controller(
 			not_null<Main::Session*> session,
-			ChannelData *suggestedChannel)
+			ChannelData *suggestedChannel,
+			bool selectOnClick)
 		: ChooseRecipientBoxController({
 			.session = session,
 			.callback = [=](Chosen thread) {
@@ -3244,7 +3503,8 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			},
 			.moneyRestrictionError = WriteMoneyRestrictionError,
 		})
-		, _suggestedChannel(suggestedChannel) {
+		, _suggestedChannel(suggestedChannel)
+		, _selectOnClick(selectOnClick) {
 		}
 
 		std::unique_ptr<PeerListRow> createRestoredRow(
@@ -3260,12 +3520,12 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			const auto forum = row->peer()->isForum();
 			const auto monoforum = row->peer()->isMonoforum();
 			const auto community = JoinedCommunityChats(row->peer());
-			if (showLockedError(row)
-				|| (count && (forum || monoforum || community))) {
+			const auto direct = forum || monoforum || community;
+			if (showLockedError(row) || (count && direct)) {
 				return;
-			} else if (!count || forum || monoforum || community) {
+			} else if (direct || (!count && !_selectOnClick)) {
 				ChooseRecipientBoxController::rowClicked(row);
-			} else if (count) {
+			} else {
 				delegate()->peerListSetRowChecked(row, !row->checked());
 				_selectionChanges.fire({});
 				refreshSuggestionChecked();
@@ -3409,6 +3669,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		}
 
 		ChannelData * const _suggestedChannel = nullptr;
+		const bool _selectOnClick = false;
 		Ui::SlideWrap<Ui::VerticalLayout> *_suggestionWrap = nullptr;
 		PeerListContentDelegateSimple *_suggestionDelegate = nullptr;
 		PeerListRow *_suggestionRow = nullptr;
@@ -3466,10 +3727,14 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		box->peerListContent()->restoreState(std::move(state));
 	};
 
+	const auto instant = Data::MarsgramFeatureEnabled(
+		session,
+		Data::MarsgramFeature::InstantForward);
 	const auto state = [&] {
 		auto controller = std::make_unique<Controller>(
 			session,
-			suggestedChannel);
+			suggestedChannel,
+			instant);
 		const auto controllerRaw = controller.get();
 		auto init = [=](not_null<ListBox*> box) {
 			controllerRaw->setSearchNoResultsText(
@@ -3574,6 +3839,55 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			tr::lng_photos_comment()),
 		st::shareCommentPadding);
 
+	const auto optionsWrap = (instant && (showForwardOptions || hasMedia))
+		? Ui::CreateChild<Ui::SlideWrap<Ui::VerticalLayout>>(
+			state->box.get(),
+			object_ptr<Ui::VerticalLayout>(state->box),
+			st::forwardBoxOptionsPadding)
+		: nullptr;
+	if (optionsWrap && showForwardOptions) {
+		const auto inner = optionsWrap->entity();
+		auto createView = [&](
+				rpl::producer<QString> &&text,
+				bool checked) -> not_null<Ui::AbstractCheckView*> {
+			auto view = std::make_unique<Ui::CheckView>(
+				st::defaultCheck,
+				checked);
+			const auto raw = view.get();
+			inner->add(
+				object_ptr<Ui::Checkbox>(
+					inner,
+					std::move(text) | rpl::map([](const QString &value) {
+						return tr::marked(value);
+					}),
+					st::defaultBoxCheckbox,
+					std::move(view)),
+				st::forwardBoxOptionPadding);
+			return raw;
+		};
+		Ui::FillForwardOptions(
+			std::move(createView),
+			state->box->forwardOptions(),
+			[=](Ui::ForwardOptions o) {
+				state->box->setForwardOptions(o);
+			},
+			optionsWrap->lifetime());
+	}
+	if (optionsWrap && hasMedia) {
+		const auto inner = optionsWrap->entity();
+		const auto media = inner->add(
+			object_ptr<Ui::Checkbox>(
+				inner,
+				tr::lng_marsgram_forward_media(),
+				true,
+				st::defaultBoxCheckbox),
+			st::forwardBoxOptionPadding);
+		media->checkedChanges(
+		) | rpl::on_next([=](bool checked) {
+			state->box->setSendMedia(checked);
+		}, media->lifetime());
+	}
+
 	const auto history = session->data().message(msgIds.front())->history();
 	const auto send = ShareBox::DefaultForwardCallback(
 		show,
@@ -3646,17 +3960,50 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			session,
 			itemsList,
 			state->box->forwardOptionsData());
-		send(
-			ranges::views::all(
-				peers
-			) | ranges::views::transform([&](
-					not_null<PeerData*> peer) -> Controller::Chosen {
-				return peer->owner().history(peer);
-			}) | ranges::to_vector,
-			checkPaid,
-			std::move(comment),
-			options,
-			forwardOptions);
+		auto threads = ranges::views::all(
+			peers
+		) | ranges::views::transform([&](
+				not_null<PeerData*> peer) -> Controller::Chosen {
+			return peer->owner().history(peer);
+		}) | ranges::to_vector;
+		if (instant
+			&& (threads.size() == 1)
+			&& !threads.front()->peer()->isSelf()
+			&& state->box->sendMedia()
+			&& (options == Api::SendOptions())) {
+			const auto done = successCallback;
+			const auto opened = OpenForwardDraft(
+				threads.front(),
+				{ .ids = msgIds, .options = forwardOptions },
+				std::move(comment));
+			if (opened) {
+				if (const auto strong = weak.get()) {
+					strong->closeBox();
+				}
+				if (done) {
+					done();
+				}
+			}
+			return;
+		}
+		if (state->box->sendMedia()) {
+			send(
+				std::move(threads),
+				checkPaid,
+				std::move(comment),
+				options,
+				forwardOptions);
+		} else {
+			ForwardWithoutMedia(
+				show,
+				history,
+				msgIds,
+				std::move(threads),
+				checkPaid,
+				std::move(comment),
+				options,
+				forwardOptions);
+		}
 		if (!state->submit && successCallback) {
 			successCallback();
 		}
@@ -3688,7 +4035,8 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		}
 		state->menu.emplace(parent, st::popupMenuWithIcons);
 
-		if (showForwardOptions) {
+		const auto menuForwardOptions = showForwardOptions && !optionsWrap;
+		if (menuForwardOptions) {
 			auto createView = [&](
 					rpl::producer<QString> &&text,
 					bool checked) {
@@ -3731,7 +4079,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 					onstack(options);
 				}
 			})));
-		if (showForwardOptions || !state->menu->empty()) {
+		if (menuForwardOptions || !state->menu->empty()) {
 			state->menu->popup(QCursor::pos());
 		}
 	};
@@ -3750,15 +4098,39 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	) | rpl::map([=] {
 		return state->controller->hasSelected();
 	}));
+	if (optionsWrap) {
+		optionsWrap->hide(anim::type::instant);
+		optionsWrap->toggleOn(state->controller->selectionChanges(
+		) | rpl::map([=] {
+			return state->controller->hasSelected();
+		}));
+	}
 
+	auto optionsHeightValue = optionsWrap
+		? optionsWrap->heightValue()
+		: rpl::single(0);
 	rpl::combine(
 		state->box->sizeValue(),
-		comment->heightValue()
-	) | rpl::on_next([=](const QSize &size, int commentHeight) {
+		comment->heightValue(),
+		std::move(optionsHeightValue)
+	) | rpl::on_next([=](
+			const QSize &size,
+			int commentHeight,
+			int optionsHeight) {
 		comment->moveToLeft(0, size.height() - commentHeight);
 		comment->resizeToWidth(size.width());
 
-		state->box->setBottomSkip(comment->isHidden() ? 0 : commentHeight);
+		auto skip = comment->isHidden() ? 0 : commentHeight;
+		if (optionsWrap) {
+			optionsWrap->resizeToWidth(size.width());
+			optionsWrap->moveToLeft(
+				0,
+				size.height() - skip - optionsHeight);
+			if (!optionsWrap->isHidden()) {
+				skip += optionsHeight;
+			}
+		}
+		state->box->setBottomSkip(skip);
 	}, comment->lifetime());
 
 	field->submits(

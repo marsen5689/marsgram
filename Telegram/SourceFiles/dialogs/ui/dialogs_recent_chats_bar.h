@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "base/unique_qptr.h"
 #include "ui/rp_widget.h"
 #include "ui/userpic_view.h"
 #include "ui/widgets/tooltip.h"
@@ -17,12 +18,37 @@ namespace Main {
 class Session;
 } // namespace Main
 
+namespace Window {
+class SessionController;
+} // namespace Window
+
+namespace Ui {
+class PopupMenu;
+} // namespace Ui
+
 namespace Dialogs {
 
 class RecentChatsBar final : public Ui::RpWidget, public Ui::AbstractTooltipShower {
 public:
-	RecentChatsBar(QWidget *parent, not_null<Main::Session*> session);
+	RecentChatsBar(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller);
 	~RecentChatsBar() override;
+
+	struct Metrics {
+		int height = 0;
+		int photo = 0;
+		int skip = 0;
+		int padding = 0;
+		int badge = 0;
+		int badgePadding = 0;
+		int badgeShift = 0;
+		int badgeIcon = 0;
+		int mark = 0;
+		int pin = 0;
+		int pinIcon = 0;
+		style::font font;
+	};
 
 	void pushPeer(not_null<PeerData*> peer);
 
@@ -50,6 +76,7 @@ protected:
 	void leaveEventHook(QEvent *e) override;
 	void wheelEvent(QWheelEvent *e) override;
 	void resizeEvent(QResizeEvent *e) override;
+	void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
 	struct Item {
@@ -57,14 +84,31 @@ private:
 		Ui::PeerUserpicView userpicView;
 	};
 
+	[[nodiscard]] bool hasPeer(not_null<PeerData*> peer) const;
+	[[nodiscard]] bool isPinned(not_null<PeerData*> peer) const;
+	void addPeer(not_null<PeerData*> peer);
+	void togglePinned(not_null<PeerData*> peer);
+	void removePeer(not_null<PeerData*> peer);
+	void clearUnpinned();
+	void hidePeer(PeerId peerId);
+	void itemsChanged();
+	void refreshEmpty();
+	void applyPhotoSize(int size);
+	[[nodiscard]] int photoTop() const;
+	[[nodiscard]] int itemLeft(int index) const;
 	[[nodiscard]] int itemAt(QPoint pos) const;
 	[[nodiscard]] int maxScrollX() const;
 	[[nodiscard]] int contentWidth() const;
 	void scrollToStart();
 
+	const not_null<Window::SessionController*> _controller;
 	const not_null<Main::Session*> _session;
 
+	Metrics _metrics;
 	std::vector<Item> _items;
+	std::vector<PeerId> _pinned;
+	std::vector<PeerId> _hidden;
+	base::unique_qptr<Ui::PopupMenu> _menu;
 	rpl::variable<bool> _empty = true;
 	rpl::event_stream<not_null<PeerData*>> _peerClicked;
 
@@ -74,6 +118,8 @@ private:
 	QPoint _pressPos;
 	int _scrollStart = 0;
 	bool _dragging = false;
+	bool _enabled = true;
+	bool _badges = true;
 
 };
 

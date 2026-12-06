@@ -666,7 +666,7 @@ void SessionNavigation::showPeerByLinkResolved(
 		: info.startAutoSubmit
 		? ShowAndStartBotMsgId
 		: (bot && !info.startToken.isEmpty())
-		? ShowAndMaybeStartBotMsgId
+		? ShowAtTheEndMsgId
 		: ShowAtUnreadMsgId;
 
 	const auto &replies = info.repliesInfo;

@@ -67,6 +67,7 @@ menuIconArticle: icon {{ "/menu/article_rich-24x24", menuIconColor }};
 menuIconQrCode: icon {{ "menu/qr_code", menuIconColor }};
 menuIconExpand: icon {{ "menu/expand", menuIconColor }};
 menuIconCollapse: icon {{ "menu/collapse", menuIconColor }};
+menuIconJumpToStart: icon {{ "menu/jump_to_start", menuIconColor }};
 menuIconZoomIn: icon {{ "/menu/zoom_in-24x24", menuIconColor }};
 menuIconZoomOut: icon {{ "/menu/zoom_out-24x24", menuIconColor }};
 menuIconToMainMenu: icon {{ "menu/move_to_menu", menuIconColor }};

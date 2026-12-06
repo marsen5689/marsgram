@@ -21,8 +21,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer_rpl.h"
 #include "boxes/edit_privacy_box.h"
 #include "boxes/passcode_box.h"
-#include "boxes/peer_list_box.h"
-#include "boxes/peer_list_controllers.h"
 #include "boxes/self_destruction_box.h"
 #include "core/application.h"
 #include "core/click_handler_types.h"
@@ -33,10 +31,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/top_peers.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
-#include "data/data_ghost_read.h"
 #include "data/data_peer_values.h"
 #include "data/data_session.h"
-#include "history/history.h"
 #include "history/view/media/history_view_media_common.h"
 #include "ui/chat/chat_style.h"
 #include "lang/lang_keys.h"
@@ -541,148 +537,6 @@ void SetupArchiveAndMute(
 namespace {
 
 using namespace Builder;
-
-class GhostReadExceptionsController final : public ChatsListBoxController {
-public:
-	GhostReadExceptionsController(
-		not_null<Main::Session*> session,
-		std::vector<not_null<PeerData*>> selected);
-
-	Main::Session &session() const override;
-	void rowClicked(not_null<PeerListRow*> row) override;
-
-protected:
-	void prepareViewHook() override;
-	std::unique_ptr<Row> createRow(not_null<History*> history) override;
-
-private:
-	const not_null<Main::Session*> _session;
-	std::vector<not_null<PeerData*>> _selected;
-
-};
-
-GhostReadExceptionsController::GhostReadExceptionsController(
-	not_null<Main::Session*> session,
-	std::vector<not_null<PeerData*>> selected)
-: ChatsListBoxController(session)
-, _session(session)
-, _selected(std::move(selected)) {
-}
-
-Main::Session &GhostReadExceptionsController::session() const {
-	return *_session;
-}
-
-void GhostReadExceptionsController::rowClicked(not_null<PeerListRow*> row) {
-	delegate()->peerListSetRowChecked(row, !row->checked());
-}
-
-void GhostReadExceptionsController::prepareViewHook() {
-	delegate()->peerListSetTitle(tr::lng_settings_ghost_read_exceptions());
-	delegate()->peerListAddSelectedPeers(base::take(_selected));
-}
-
-auto GhostReadExceptionsController::createRow(not_null<History*> history)
--> std::unique_ptr<Row> {
-	const auto peer = history->peer;
-	if (peer->isSelf() || peer->isRepliesChat() || peer->isVerifyCodes()) {
-		return nullptr;
-	}
-	return std::make_unique<Row>(history);
-}
-
-void EditGhostReadExceptions(
-		not_null<Window::SessionController*> window,
-		Fn<void(int)> saved) {
-	const auto session = &window->session();
-	const auto ids = Data::GhostReadExceptions(session);
-	auto loaded = std::vector<not_null<PeerData*>>();
-	auto unknown = std::vector<PeerId>();
-	for (const auto &id : ids) {
-		if (const auto peer = session->data().peerLoaded(id)) {
-			loaded.push_back(peer);
-		} else {
-			unknown.push_back(id);
-		}
-	}
-	auto controller = std::make_unique<GhostReadExceptionsController>(
-		session,
-		std::move(loaded));
-	auto initBox = [=](not_null<PeerListBox*> box) {
-		box->addButton(tr::lng_settings_save(), [=] {
-			auto result = unknown;
-			for (const auto &peer : box->collectSelectedRows()) {
-				result.push_back(peer->id);
-			}
-			Data::SetGhostReadExceptions(session, result);
-			saved(int(result.size()));
-			box->closeBox();
-		});
-		box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
-	};
-	window->show(
-		Box<PeerListBox>(std::move(controller), std::move(initBox)));
-}
-
-void BuildGhostReadSection(SectionBuilder &builder) {
-	const auto controller = builder.controller();
-	const auto session = builder.session();
-
-	builder.addSkip();
-	builder.addSubsectionTitle({
-		.id = u"privacy/ghost_read"_q,
-		.title = tr::lng_settings_ghost_read_title(),
-		.keywords = { u"read"_q, u"ghost"_q, u"receipts"_q },
-	});
-
-	const auto enabled = builder.addButton({
-		.id = u"privacy/ghost_read_enabled"_q,
-		.title = tr::lng_settings_ghost_read_enable(),
-		.icon = { &st::menuIconStealth },
-		.toggled = rpl::single(Data::GhostReadEnabled(session)),
-		.keywords = { u"read"_q, u"ghost"_q, u"receipts"_q },
-	});
-	if (enabled) {
-		enabled->toggledChanges(
-		) | rpl::on_next([=](bool toggled) {
-			Data::SetGhostReadEnabled(session, toggled);
-		}, enabled->lifetime());
-	}
-
-	const auto onAction = builder.addButton({
-		.id = u"privacy/ghost_read_on_action"_q,
-		.title = tr::lng_settings_ghost_read_on_action(),
-		.icon = { &st::menuIconShowInChat },
-		.toggled = rpl::single(Data::GhostReadOnAction(session)),
-		.keywords = { u"read"_q, u"action"_q },
-	});
-	if (onAction) {
-		onAction->toggledChanges(
-		) | rpl::on_next([=](bool toggled) {
-			Data::SetGhostReadOnAction(session, toggled);
-		}, onAction->lifetime());
-	}
-
-	const auto count = std::make_shared<rpl::variable<int>>(
-		int(Data::GhostReadExceptions(session).size()));
-	builder.addButton({
-		.id = u"privacy/ghost_read_exceptions"_q,
-		.title = tr::lng_settings_ghost_read_exceptions(),
-		.icon = { &st::menuIconGroups },
-		.label = count->value() | rpl::map([](int value) {
-			return value ? QString::number(value) : QString();
-		}),
-		.onClick = [=] {
-			EditGhostReadExceptions(controller, [=](int value) {
-				*count = value;
-			});
-		},
-		.keywords = { u"read"_q, u"exceptions"_q },
-	});
-
-	builder.addSkip();
-	builder.addDividerText(tr::lng_settings_ghost_read_about());
-}
 
 void BuildSecuritySection(
 		SectionBuilder &builder,
@@ -1313,7 +1167,6 @@ void BuildPrivacySecuritySectionContent(SectionBuilder &builder) {
 
 	BuildSecuritySection(builder, trigger());
 	BuildPrivacySection(builder);
-	BuildGhostReadSection(builder);
 	BuildArchiveAndMuteSection(builder);
 	BuildBotsAndWebsitesSection(builder);
 	BuildConfirmationExtensions(builder);

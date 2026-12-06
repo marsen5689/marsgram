@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/version.h"
 #include "data/data_chat_filters.h"
+#include "data/data_marsgram.h"
 #include "data/data_session.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/notify/data_peer_notify_volume.h"
@@ -495,7 +496,7 @@ void NotificationsCount::prepareNotificationSampleLarge() {
 		p.setPen(st::dialogsNameFg);
 		p.setFont(st::msgNameFont);
 
-		auto notifyTitle = st::msgNameFont->elided(u"Telegram Desktop"_q, rectForName.width());
+		auto notifyTitle = st::msgNameFont->elided(u"Marsgram"_q, rectForName.width());
 		p.drawText(rectForName.left(), rectForName.top() + st::msgNameFont->ascent, notifyTitle);
 
 		st::notifyClose.icon.paint(p, w - st::notifyClosePos.x() - st::notifyClose.width + st::notifyClose.iconPosition.x(), st::notifyClosePos.y() + st::notifyClose.iconPosition.y(), w);
@@ -733,7 +734,7 @@ NotifyPreview::NotifyPreview(bool nameShown, bool previewShown)
 	_name.setText(
 		st::defaultSubsectionTitle.style,
 		tr::lng_notification_preview_title(tr::now));
-	_title.setText(st::defaultSubsectionTitle.style, AppName.utf16());
+	_title.setText(st::defaultSubsectionTitle.style, u"Marsgram"_q);
 
 	_text.setText(
 		st::boxTextStyle,
@@ -964,6 +965,25 @@ void BuildGlobalNotificationsSection(SectionBuilder &builder) {
 			: rpl::single(settings.desktopNotify()) | rpl::type_erased,
 		.keywords = { u"desktop"_q, u"popup"_q, u"show"_q },
 	});
+
+	const auto forced = builder.addButton({
+		.id = u"notifications/forced"_q,
+		.title = tr::lng_marsgram_notify_enable(),
+		.icon = { &st::menuIconSelect },
+		.toggled = Data::MarsgramFeatureValue(
+			session,
+			Data::MarsgramFeature::ForcedNotify),
+		.keywords = { u"selected"_q, u"always"_q, u"marsgram"_q },
+	});
+	if (forced) {
+		forced->toggledChanges(
+		) | rpl::on_next([=](bool checked) {
+			Data::SetMarsgramFeatureEnabled(
+				session,
+				Data::MarsgramFeature::ForcedNotify,
+				checked);
+		}, forced->lifetime());
+	}
 
 	const auto flashbounceToggles = container
 		? container->lifetime().make_state<rpl::event_stream<bool>>()

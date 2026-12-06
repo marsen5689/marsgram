@@ -265,6 +265,10 @@ void Histories::readInboxTill(
 		).arg(tillId.bare
 		).arg(Logs::b(force)));
 
+	const auto ghostBefore = GhostReadBeforeLocalRead(history);
+	const auto ghostGuard = gsl::finally([&] {
+		GhostReadAfterLocalRead(history, ghostBefore);
+	});
 	const auto syncGuard = gsl::finally([&] {
 		DEBUG_LOG(("Reading: in guard, unread %1."
 			).arg(history->unreadCount()));
@@ -737,6 +741,7 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
 	state.sentReadDone = false;
 	DEBUG_LOG(("Reading: sending request now with till %1."
 		).arg(tillId.bare));
+	GhostReadForgetLocal(history, tillId);
 	sendRequest(history, RequestType::ReadInbox, [=](Fn<void()> finish) {
 		DEBUG_LOG(("Reading: sending request invoked with till %1."
 			).arg(tillId.bare));

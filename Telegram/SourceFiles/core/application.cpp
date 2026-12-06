@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "core/core_screenshot_protection.h"
 #include "core/core_settings.h"
+#include "core/marsgram_updater.h"
 #include "core/update_checker.h"
 #include "core/shortcuts.h"
 #include "core/sandbox.h"
@@ -143,6 +144,34 @@ base::options::toggle OptionSkipUrlSchemeRegister({
 	.name = "Skip URL scheme register",
 	.description = "Don't re-register tg:// URL scheme on autoupdate.",
 });
+
+// The executable can be renamed or moved (Telegram.exe -> Marsgram.exe),
+// while the tg:// handler, the autostart link and the "Send to" link keep
+// the old path until the next version change or a settings toggle. The
+// last launched path is kept in the working folder, so they are refreshed
+// once after the path changes. A launch without the saved path is compared
+// with the default executable name next to the current one.
+[[nodiscard]] bool ExecutablePathChanged() {
+	if (!Platform::IsWindows()
+		|| Platform::IsWindowsStoreBuild()
+		|| cExeName().isEmpty()) {
+		return false;
+	}
+	const auto current = QDir::toNativeSeparators(cExeDir() + cExeName());
+	auto file = QFile(cWorkingDir() + u"tdata/marsgram_exe_path"_q);
+	const auto saved = file.open(QIODevice::ReadOnly)
+		? QString::fromUtf8(file.readAll())
+		: QString();
+	file.close();
+	const auto previous = saved.isEmpty()
+		? QDir::toNativeSeparators(
+			cExeDir() + AppFile.utf16() + u".exe"_q)
+		: saved;
+	if (saved != current && file.open(QIODevice::WriteOnly)) {
+		file.write(current.toUtf8());
+	}
+	return previous.compare(current, Qt::CaseInsensitive) != 0;
+}
 
 } // namespace
 
@@ -319,9 +348,12 @@ void Application::run() {
 
 	refreshGlobalProxy(); // Depends on app settings being read.
 
+	const auto executableMoved = ExecutablePathChanged();
 	if (const auto old = Local::oldSettingsVersion(); old < AppVersion) {
 		autoRegisterUrlScheme();
 		Platform::NewVersionLaunched(old);
+	} else if (executableMoved) {
+		autoRegisterUrlScheme();
 	}
 
 	if (cAutoStart() && !Platform::AutostartSupported()) {
@@ -332,6 +364,15 @@ void Application::run() {
 		Platform::AutostartToggle(false);
 		Quit();
 		return;
+	}
+
+	if (executableMoved) {
+		if (cAutoStart()) {
+			Platform::AutostartToggle(true);
+		}
+		if (cSendToMenu()) {
+			psSendToMenu(true, true);
+		}
 	}
 
 	_translator = std::make_unique<Lang::Translator>();
@@ -472,6 +513,8 @@ void Application::run() {
 	processCreatedWindow(_lastActivePrimaryWindow);
 
 	_savedWindows->startRestore();
+
+	MarsgramUpdaterStart();
 
 	Test::Fire(u"launch_finished"_q);
 	Test::Start();

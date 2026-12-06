@@ -25,6 +25,7 @@ namespace {
 
 struct Tab final {
 	FilterId id = 0;
+	Data::SmartTab tab = {};
 	Ui::FilterIcon icon = {};
 	int unread = 0;
 	bool muted = false;
@@ -134,6 +135,7 @@ void SmartTabsBar::rebuild() {
 			const auto id = Data::SmartTabFilterId(entry.tab);
 			tabs.push_back({
 				.id = id,
+				.tab = entry.tab,
 				.icon = entry.icon,
 				.empty = id && !filters->chatsList(id)->fullSize().current(),
 			});
@@ -245,7 +247,7 @@ void SmartTabsBar::paintEvent(QPaintEvent *e) {
 			p.setBrush(st::dialogsBgOver);
 			p.drawRoundedRect(rect.marginsRemoved(padding), radius, radius);
 		}
-		const auto icon = Ui::LookupFilterIcon(tab.icon).normal;
+		const auto icon = SmartTabIcon(tab.tab, tab.icon);
 		const auto iconLeft = rect.x() + (rect.width() - icon->width()) / 2;
 		const auto iconTop = rect.y() + (rect.height() - icon->height()) / 2;
 		const auto dimmed = tab.empty && !active;
@@ -322,6 +324,32 @@ not_null<Ui::RpWidget*> AddSmartTabsStrip(
 		controller,
 		std::move(choose),
 		std::move(showSettings));
+}
+
+not_null<const style::icon*> SmartTabIcon(
+		Data::SmartTab tab,
+		Ui::FilterIcon chosen) {
+	using Tab = Data::SmartTab;
+	if (chosen != Data::SmartTabDefaultIcon(tab)) {
+		return Ui::LookupFilterIcon(chosen).normal;
+	}
+	switch (tab) {
+	case Tab::All: return &st::dialogsSmartTabIconAll;
+	case Tab::Unread: return &st::dialogsSmartTabIconUnread;
+	case Tab::Personal: return &st::dialogsSmartTabIconPersonal;
+	case Tab::Channels: return &st::dialogsSmartTabIconChannels;
+	case Tab::Bots: return &st::dialogsSmartTabIconBots;
+	case Tab::PrivateGroups: return &st::dialogsSmartTabIconPrivateGroups;
+	case Tab::PublicGroups: return &st::dialogsSmartTabIconPublicGroups;
+	case Tab::Groups: return &st::dialogsSmartTabIconGroups;
+	case Tab::Admin: return &st::dialogsSmartTabIconAdmin;
+	case Tab::Owner: return &st::dialogsSmartTabIconOwner;
+	case Tab::Mentions: return &st::dialogsSmartTabIconMentions;
+	case Tab::LiveCalls: return &st::dialogsSmartTabIconLiveCalls;
+	case Tab::Deleted: return &st::dialogsSmartTabIconDeleted;
+	case Tab::kCount: break;
+	}
+	return Ui::LookupFilterIcon(chosen).normal;
 }
 
 } // namespace Dialogs

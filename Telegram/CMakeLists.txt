@@ -591,6 +591,8 @@ PRIVATE
     core/launcher.h
     core/local_url_handlers.cpp
     core/local_url_handlers.h
+    core/marsgram_updater.cpp
+    core/marsgram_updater.h
     core/phone_click_handler.cpp
     core/phone_click_handler.h
     core/sandbox.cpp
@@ -2450,6 +2452,11 @@ PRIVATE
     TDESKTOP_API_ID=${TDESKTOP_API_ID}
     TDESKTOP_API_HASH=${TDESKTOP_API_HASH}
     G_LOG_DOMAIN="Telegram"
+)
+
+# Only this file sees the build number, so a new number recompiles one file.
+set_source_files_properties(${src_loc}/core/marsgram_updater.cpp PROPERTIES
+    COMPILE_DEFINITIONS MARSGRAM_BUILD_NUMBER=${MARSGRAM_BUILD_NUMBER}
 )
 
 get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

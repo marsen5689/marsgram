@@ -53,6 +53,8 @@ private:
 		return "marsgram_instant_forward";
 	case MarsgramFeature::ForwardsCount:
 		return "marsgram_forwards_count";
+	case MarsgramFeature::ProfileId: return "marsgram_profile_id";
+	case MarsgramFeature::HoverPreview: return "marsgram_hover_preview";
 	case MarsgramFeature::kCount: break;
 	}
 	Unexpected("Feature in Data::PrefKey.");

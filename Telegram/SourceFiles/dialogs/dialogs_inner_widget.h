@@ -173,6 +173,10 @@ public:
 	bool scheduleChatPreview(QPoint positionOverride);
 	bool showChatPreview();
 	void chatPreviewShown(bool shown, RowDescriptor row = {});
+	[[nodiscard]] Key hoverChatPreviewKey() const;
+	void updateHoverChatPreview();
+	void showHoverChatPreview();
+	void checkHoverChatPreview();
 	bool chooseRow(
 		Qt::KeyboardModifiers modifiers = {},
 		MsgId pressedTopicRootId = {},
@@ -815,6 +819,12 @@ private:
 
 	rpl::variable<ChildListShown> _childListShown;
 	base::Timer _freezeTimer;
+	base::Timer _hoverPreviewTimer;
+	base::Timer _hoverPreviewCloseTimer;
+	Key _hoverPreviewKey;
+	QRect _hoverPreviewKeepGlobal;
+	QPointer<Ui::PopupMenu> _hoverPreviewMenu;
+	int _hoverPreviewOutsideTicks = 0;
 	float64 _narrowRatio = 0.;
 	bool _geometryInited = false;
 

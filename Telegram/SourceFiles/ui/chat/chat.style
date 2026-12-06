@@ -1008,10 +1008,10 @@ liveLocationRemainingSize: 28px;
 previewMenu: PopupMenu(defaultPopupMenu) {
 	scrollPadding: margins(0px, 0px, 0px, 0px);
 	menu: Menu(defaultMenu) {
-		widthMin: 380px;
-		widthMax: 380px;
+		widthMin: 760px;
+		widthMax: 760px;
 	}
-	maxHeight: 420px;
+	maxHeight: 840px;
 	radius: boxRadius;
 }
 previewTop: PeerListItem(defaultPeerListItem) {

@@ -42,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_star_gift.h"
 #include "data/data_emoji_statuses.h"
 #include "data/data_folder.h"
+#include "data/data_ghost_read.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
 #include "data/data_photo.h"
@@ -2203,6 +2204,12 @@ void History::applyInboxReadUpdate(
 		owner().histories().requestDialogEntry(this);
 		owner().histories().requestDialogEntry(folder);
 	}
+	const auto exact = !peer->isChannel()
+		|| (peer->asChannel()->pts() == channelPts);
+	Data::GhostReadServerRead(
+		this,
+		upTo,
+		exact ? stillUnread : std::optional<int>());
 	if (_inboxReadBefore.value_or(1) <= upTo) {
 		if (!peer->isChannel() || peer->asChannel()->pts() == channelPts) {
 			inboxRead(upTo, stillUnread);
@@ -3601,10 +3608,12 @@ void History::applyDialogFields(
 	} else {
 		clearFolder();
 	}
+	auto inboxReadTill = maxInboxRead;
+	Data::GhostReadApplyToDialog(this, unreadCount, inboxReadTill);
 	if (!skipUnreadUpdate()
-		&& maxInboxRead + 1 >= _inboxReadBefore.value_or(1)) {
+		&& inboxReadTill + 1 >= _inboxReadBefore.value_or(1)) {
 		setUnreadCount(unreadCount);
-		setInboxReadTill(maxInboxRead);
+		setInboxReadTill(inboxReadTill);
 	}
 	setOutboxReadTill(maxOutboxRead);
 }

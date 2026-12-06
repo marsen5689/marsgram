@@ -51,6 +51,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat_helpers.h"
 #include "styles/style_settings.h"
 
+#include <QtGui/QGuiApplication>
+#include <QtGui/QScreen>
+
 #ifdef Q_OS_WIN
 #include "ui/platform/win/ui_windows_direct_manipulation.h"
 #endif // Q_OS_WIN
@@ -327,7 +330,14 @@ bool Item::isEnabled() const {
 }
 
 int Item::contentHeight() const {
-	return st::previewMenu.maxHeight;
+	const auto screen = QGuiApplication::screenAt(QCursor::pos());
+	const auto available = screen
+		? (screen->availableGeometry().height() - 2 * st::previewTop.height)
+		: st::previewMenu.maxHeight;
+	return std::clamp(
+		available,
+		st::previewMenu.maxHeight / 2,
+		st::previewMenu.maxHeight);
 }
 
 void Item::setupTop() {

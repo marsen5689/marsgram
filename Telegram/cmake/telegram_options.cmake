@@ -7,6 +7,7 @@
 option(TDESKTOP_API_TEST "Use test API credentials." OFF)
 set(TDESKTOP_API_ID "0" CACHE STRING "Provide 'api_id' for the Telegram API access.")
 set(TDESKTOP_API_HASH "" CACHE STRING "Provide 'api_hash' for the Telegram API access.")
+set(MARSGRAM_BUILD_NUMBER "0" CACHE STRING "Marsgram build number for updates from GitHub Releases, 0 for local builds.")
 
 if (TDESKTOP_API_TEST)
     set(TDESKTOP_API_ID 17349)

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/filters/smart_tabs_box.h"
 #include "boxes/peer_list_box.h"
 #include "boxes/peer_list_controllers.h"
+#include "core/marsgram_updater.h"
 #include "data/data_forced_notify.h"
 #include "data/data_ghost_read.h"
 #include "data/data_marsgram.h"
@@ -23,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_main.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common_session.h"
+#include "storage/localstorage.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/continuous_sliders.h"
@@ -566,6 +568,13 @@ void BuildChatsListSection(SectionBuilder &builder) {
 		.icon = &st::menuIconSavedMessages,
 		.keywords = { u"folders"_q, u"userpic"_q, u"saved"_q },
 	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::HoverPreview,
+		.id = u"marsgram/hover_preview"_q,
+		.title = tr::lng_marsgram_hover_preview(),
+		.icon = &st::menuIconShowInChat,
+		.keywords = { u"preview"_q, u"hover"_q, u"userpic"_q },
+	});
 
 	builder.addSkip();
 	builder.addDividerText(tr::lng_marsgram_chats_about());
@@ -615,9 +624,100 @@ void BuildMessagesSection(SectionBuilder &builder) {
 		.icon = &st::menuIconShare,
 		.keywords = { u"forwards"_q, u"reposts"_q, u"count"_q },
 	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::ProfileId,
+		.id = u"marsgram/profile_id"_q,
+		.title = tr::lng_marsgram_profile_id(),
+		.icon = &st::menuIconInfo,
+		.keywords = { u"id"_q, u"profile"_q, u"peer"_q },
+	});
 
 	builder.addSkip();
 	builder.addDividerText(tr::lng_marsgram_messages_about());
+}
+
+void BuildUpdatesSection(SectionBuilder &builder) {
+	using State = Core::MarsgramUpdateState;
+	using Type = State::Type;
+
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"marsgram/updates"_q,
+		.title = tr::lng_marsgram_updates_title(),
+		.keywords = { u"update"_q, u"version"_q, u"github"_q },
+	});
+
+	const auto current = Core::MarsgramCurrentBuild();
+	const auto automatic = builder.addButton({
+		.id = u"marsgram/updates_auto"_q,
+		.title = tr::lng_marsgram_updates_auto(),
+		.icon = { &st::menuIconRestore },
+		.toggled = rpl::single(cAutoUpdate()),
+		.keywords = { u"update"_q, u"check"_q },
+		.shown = rpl::single(current > 0),
+	});
+	if (automatic) {
+		automatic->toggledChanges(
+		) | rpl::filter([](bool toggled) {
+			return (toggled != cAutoUpdate());
+		}) | rpl::on_next([](bool toggled) {
+			cSetAutoUpdate(toggled);
+			Local::writeSettings();
+			Core::MarsgramUpdaterEnabledChanged();
+		}, automatic->lifetime());
+	}
+
+	const auto installable = [](const State &state) {
+		return (state.type == Type::Available) && state.canInstall;
+	};
+	const auto state = std::make_shared<rpl::variable<State>>(
+		Core::MarsgramUpdateStateValue());
+	builder.addButton({
+		.id = u"marsgram/updates_check"_q,
+		.title = state->value() | rpl::map([=](const State &state) {
+			return (state.type == Type::Downloading)
+				? tr::lng_marsgram_update_downloading()
+				: installable(state)
+				? tr::lng_marsgram_update_install()
+				: tr::lng_marsgram_update_check();
+		}) | rpl::flatten_latest(),
+		.icon = { &st::menuIconDownload },
+		.label = state->value() | rpl::map([](
+				const State &state) -> QString {
+			switch (state.type) {
+			case Type::None: return QString();
+			case Type::Checking:
+				return tr::lng_marsgram_update_checking(tr::now);
+			case Type::Latest:
+				return tr::lng_marsgram_update_latest(tr::now);
+			case Type::Available:
+				return tr::lng_marsgram_update_build(
+					tr::now,
+					lt_version,
+					QString::number(state.build));
+			case Type::Downloading:
+				return QString::number(state.percent) + '%';
+			case Type::Failed:
+				return tr::lng_marsgram_update_failed(tr::now);
+			}
+			Unexpected("Type in Core::MarsgramUpdateState.");
+		}),
+		.onClick = [=] {
+			if (installable(state->current())) {
+				Core::MarsgramUpdaterInstall();
+			} else {
+				Core::MarsgramUpdaterCheck();
+			}
+		},
+		.keywords = { u"update"_q, u"check"_q, u"download"_q },
+	});
+
+	builder.addSkip();
+	builder.addDividerText((current > 0)
+		? tr::lng_marsgram_updates_about(
+			lt_version,
+			rpl::single(QString::number(current)))
+		: tr::lng_marsgram_updates_about_local());
 }
 
 const auto kMeta = BuildHelper({
@@ -630,6 +730,7 @@ const auto kMeta = BuildHelper({
 	BuildNotificationsSection(builder);
 	BuildChatsListSection(builder);
 	BuildMessagesSection(builder);
+	BuildUpdatesSection(builder);
 });
 
 const SectionBuildMethod kMarsgramSection = kMeta.build;

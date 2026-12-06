@@ -34,6 +34,26 @@ void SetGhostReadExceptions(
 
 void SendReadReceiptOnAction(not_null<Thread*> thread);
 
+struct GhostReadSnapshot {
+	MsgId till = 0;
+	int unread = 0;
+	bool valid = false;
+};
+[[nodiscard]] GhostReadSnapshot GhostReadBeforeLocalRead(
+	not_null<History*> history);
+void GhostReadAfterLocalRead(
+	not_null<History*> history,
+	const GhostReadSnapshot &before);
+void GhostReadApplyToDialog(
+	not_null<History*> history,
+	int &unreadCount,
+	MsgId &readTillId);
+void GhostReadServerRead(
+	not_null<History*> history,
+	MsgId tillId,
+	std::optional<int> stillUnread);
+void GhostReadForgetLocal(not_null<History*> history, MsgId tillId);
+
 [[nodiscard]] bool CanSendReadReceiptManually(not_null<History*> history);
 void SendReadReceiptManually(not_null<History*> history);
 

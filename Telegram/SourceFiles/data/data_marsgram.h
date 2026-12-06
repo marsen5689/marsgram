@@ -23,6 +23,8 @@ enum class MarsgramFeature : uchar {
 	ForcedNotifySound,
 	InstantForward,
 	ForwardsCount,
+	ProfileId,
+	HoverPreview,
 
 	kCount,
 };

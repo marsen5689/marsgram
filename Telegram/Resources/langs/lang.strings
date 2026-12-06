@@ -971,6 +971,23 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_marsgram_passcode_about2" = "Нажмите на него, чтобы заблокировать Marsgram.";
 "lng_marsgram_passcode_about3" = "Внимание: если вы забудете код-пароль, придётся выйти из Marsgram и войти заново.";
 "lng_marsgram_new_version_wrap" = "Marsgram обновлён до версии {version}\n\n{changes}\n\nПолная история версий:\n{link}";
+"lng_marsgram_hover_preview" = "Мини-чат при наведении на аватарку";
+"lng_marsgram_profile_id" = "Показывать ID в профиле";
+"lng_marsgram_id_label" = "ID";
+"lng_marsgram_id_copy" = "Копировать ID";
+"lng_marsgram_id_copy_raw" = "Копировать ID без префикса";
+"lng_marsgram_id_copied" = "ID скопирован.";
+"lng_marsgram_updates_title" = "Обновления";
+"lng_marsgram_updates_auto" = "Проверять обновления";
+"lng_marsgram_update_check" = "Проверить сейчас";
+"lng_marsgram_update_install" = "Обновить Marsgram";
+"lng_marsgram_update_downloading" = "Загрузка обновления";
+"lng_marsgram_update_checking" = "проверка…";
+"lng_marsgram_update_latest" = "новых сборок нет";
+"lng_marsgram_update_build" = "сборка {version}";
+"lng_marsgram_update_failed" = "не удалось";
+"lng_marsgram_updates_about" = "Установлена сборка {version}. Marsgram проверяет новые сборки на GitHub при запуске и раз в 6 часов, запрос не содержит данных аккаунта. «Обновить Marsgram» скачивает новую сборку, сверяет её размер и контрольную сумму и перезапускает программу. Чаты и настройки при этом не меняются.";
+"lng_marsgram_updates_about_local" = "Это локальная сборка без номера. Проверить наличие новой сборки на GitHub можно, но установить её отсюда нельзя: обновление работает в сборках, скачанных с GitHub.";
 
 "lng_settings_sensitive_title" = "Sensitive content";
 "lng_settings_sensitive_disable_filtering" = "Show 18+ Content";

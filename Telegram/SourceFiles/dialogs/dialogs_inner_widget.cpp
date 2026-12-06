@@ -50,6 +50,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum_topic.h"
 #include "data/data_chat.h"
 #include "data/data_user.h"
+#include "data/data_marsgram.h"
 #include "data/data_peer_values.h"
 #include "data/data_histories.h"
 #include "data/data_chat_filters.h"
@@ -106,6 +107,9 @@ namespace Dialogs {
 namespace {
 
 constexpr auto kFreezeTimeout = 2 * crl::time(1000);
+constexpr auto kHoverPreviewDelay = crl::time(750);
+constexpr auto kHoverPreviewCheckInterval = crl::time(100);
+constexpr auto kHoverPreviewCloseTicks = 3;
 constexpr auto kHashtagResultsLimit = 5;
 constexpr auto kStartReorderThreshold = 30;
 constexpr auto kStartDragToFilterThresholdX = kStartReorderThreshold;
@@ -309,7 +313,9 @@ InnerWidget::InnerWidget(
 	+ st::defaultDialogRow.photoSize
 	+ st::defaultDialogRow.padding.left())
 , _childListShown(std::move(childListShown))
-, _freezeTimer([=] { _shownList->unfreeze(); update(); }) {
+, _freezeTimer([=] { _shownList->unfreeze(); update(); })
+, _hoverPreviewTimer([=] { showHoverChatPreview(); })
+, _hoverPreviewCloseTimer([=] { checkHoverChatPreview(); }) {
 	setAttribute(Qt::WA_OpaquePaintEvent, true);
 	setAccessibleName(tr::lng_recent_chats(tr::now));
 
@@ -2043,6 +2049,88 @@ void InnerWidget::mouseMoveEvent(QMouseEvent *e) {
 	if (_chatPreviewScheduled && !isUserpicPress()) {
 		cancelChatPreview();
 	}
+	updateHoverChatPreview();
+}
+
+Key InnerWidget::hoverChatPreviewKey() const {
+	if (_state != WidgetState::Default
+		|| !_selected
+		|| _pressed
+		|| _dragging
+		|| _menu
+		|| _chatPreviewRow.key
+		|| _chatPreviewScheduled
+		|| _selectedTopicJump
+		|| _selectedRightButton
+		|| !isUserpicPressOnWide()
+		|| (QGuiApplication::mouseButtons() != Qt::NoButton)
+		|| !Data::MarsgramFeatureEnabled(
+			&session(),
+			Data::MarsgramFeature::HoverPreview)) {
+		return {};
+	}
+	const auto key = _selected->key();
+	return key.history() ? key : Key();
+}
+
+// The preview opens after the cursor stays on the userpic of one row for
+// kHoverPreviewDelay. It doesn't open again for the same row until the
+// cursor leaves that userpic, so closing the preview by Escape or by a
+// click doesn't bring it back right away. While it is shown, a timer
+// checks the cursor: after it leaves both the userpic and the preview
+// for kHoverPreviewCloseTicks checks in a row, the preview is closed.
+void InnerWidget::updateHoverChatPreview() {
+	const auto key = hoverChatPreviewKey();
+	if (!key) {
+		if (!_chatPreviewRow.key) {
+			_hoverPreviewKey = {};
+		}
+		_hoverPreviewTimer.cancel();
+	} else if (_hoverPreviewKey != key) {
+		_hoverPreviewKey = key;
+		_hoverPreviewTimer.callOnce(kHoverPreviewDelay);
+	}
+}
+
+void InnerWidget::showHoverChatPreview() {
+	const auto key = hoverChatPreviewKey();
+	const auto global = QCursor::pos();
+	if (!key
+		|| key != _hoverPreviewKey
+		|| !rect().contains(mapFromGlobal(global))) {
+		_hoverPreviewKey = {};
+		return;
+	}
+	const auto top = dialogsOffset() + _selected->top();
+	_hoverPreviewKeepGlobal = QRect(
+		mapToGlobal(QPoint(0, top)),
+		QSize(_st->nameLeft, _selected->height()));
+	if (!showChatPreview()) {
+		return;
+	}
+	_hoverPreviewMenu = dynamic_cast<Ui::PopupMenu*>(
+		QApplication::activePopupWidget());
+	_hoverPreviewOutsideTicks = 0;
+	if (_hoverPreviewMenu) {
+		_hoverPreviewCloseTimer.callEach(kHoverPreviewCheckInterval);
+	}
+}
+
+void InnerWidget::checkHoverChatPreview() {
+	const auto menu = _hoverPreviewMenu.data();
+	if (!menu || menu->isHidden()) {
+		_hoverPreviewCloseTimer.cancel();
+		return;
+	}
+	const auto global = QCursor::pos();
+	if (menu->geometry().contains(global)
+		|| _hoverPreviewKeepGlobal.contains(global)
+		|| (QGuiApplication::mouseButtons() != Qt::NoButton)) {
+		_hoverPreviewOutsideTicks = 0;
+	} else if (++_hoverPreviewOutsideTicks >= kHoverPreviewCloseTicks) {
+		_hoverPreviewCloseTimer.cancel();
+		menu->hideMenu();
+	}
 }
 
 bool InnerWidget::skipChatsListFreeze() const {
@@ -2421,6 +2509,7 @@ void InnerWidget::processGlobalForceClick(QPoint globalPosition) {
 }
 
 void InnerWidget::mousePressEvent(QMouseEvent *e) {
+	_hoverPreviewTimer.cancel();
 	selectByMouse(e->globalPos());
 
 	_pressButton = e->button();
@@ -3800,6 +3889,10 @@ void InnerWidget::refreshShownList() {
 }
 
 void InnerWidget::leaveEventHook(QEvent *e) {
+	_hoverPreviewTimer.cancel();
+	if (!_chatPreviewRow.key) {
+		_hoverPreviewKey = {};
+	}
 	setMouseTracking(false);
 	unfreezeShownList(false);
 	clearSelection();
@@ -3885,6 +3978,9 @@ void InnerWidget::chatPreviewShown(bool shown, RowDescriptor row) {
 	} else {
 		cancelChatPreview();
 		const auto globalPosition = QCursor::pos();
+		if (!_hoverPreviewKeepGlobal.contains(globalPosition)) {
+			_hoverPreviewKey = {};
+		}
 		if (rect().contains(mapFromGlobal(globalPosition))) {
 			setMouseTracking(true);
 			selectByMouse(globalPosition);

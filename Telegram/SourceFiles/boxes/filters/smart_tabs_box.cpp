@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/filters/smart_tabs_box.h"
 
 #include "data/data_smart_tabs.h"
+#include "dialogs/dialogs_smart_tabs_strip.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/filter_icon_panel.h"
@@ -147,8 +148,9 @@ void SmartTabsBox(
 		icon->paintRequest(
 		) | rpl::on_next([=] {
 			auto p = QPainter(icon);
-			const auto &icons = Ui::LookupFilterIcon(state->list[i].icon);
-			const auto normal = icons.normal;
+			const auto normal = Dialogs::SmartTabIcon(
+				state->list[i].tab,
+				state->list[i].icon);
 			normal->paint(
 				p,
 				(icon->width() - normal->width()) / 2,

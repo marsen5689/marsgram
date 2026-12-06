@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_folder.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
+#include "data/data_marsgram.h"
 #include "data/data_peer_values.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
@@ -154,11 +155,26 @@ base::options::toggle ShowChannelJoinedBelowAbout({
 	.description = "Show when you join Channel under its Description.",
 });
 
+[[nodiscard]] QString MarsgramPeerIdText(
+		not_null<PeerData*> peer,
+		bool botApiFormat) {
+	constexpr auto kChannelShift = 1'000'000'000'000LL;
+	if (peer->isChannel()) {
+		const auto id = qint64(peerToChannel(peer->id).bare);
+		return QString::number(botApiFormat ? -(kChannelShift + id) : id);
+	} else if (peer->isChat()) {
+		const auto id = qint64(peerToChat(peer->id).bare);
+		return QString::number(botApiFormat ? -id : id);
+	}
+	return QString::number(qint64(peerToUser(peer->id).bare));
+}
+
 [[nodiscard]] TextWithEntities AppendCollectiblePrice(
 		not_null<PeerData*> peer,
 		const QString &username,
-		TextWithEntities link) {
-	if (!peer->isUsernameEditable(username)) {
+		TextWithEntities link,
+		bool phone = false) {
+	if (phone || !peer->isUsernameEditable(username)) {
 		auto &prices = Data::GetCollectiblePrices();
 		prices.resolve(&peer->session(), username);
 		if (const auto price = prices.lookup(username)) {
@@ -1696,9 +1712,25 @@ Section DetailsFiller::makeInfo() {
 		}
 
 		{
+			auto phoneText = rpl::combine(
+				PhoneOrHiddenValue(user),
+				rpl::single(
+					rpl::empty_value()
+				) | rpl::then(
+					Data::GetCollectiblePrices().updated() | rpl::to_empty
+				)
+			) | rpl::map([=](TextWithEntities phone, auto) {
+				return IsCollectiblePhone(user)
+					? AppendCollectiblePrice(
+						user,
+						'+' + user->phone(),
+						std::move(phone),
+						true)
+					: phone;
+			});
 			const auto phoneLabel = addInfoOneLine(
 				tr::lng_info_mobile_label(),
-				PhoneWithSpoilerValue(user, PhoneOrHiddenValue(user)),
+				PhoneWithSpoilerValue(user, std::move(phoneText)),
 				tr::lng_profile_copy_phone(tr::now),
 				st::infoProfileLabeledPadding,
 				st::popupMenuWithIcons).text;
@@ -1907,6 +1939,45 @@ Section DetailsFiller::makeInfo() {
 			addTranslateToMenu(about.text, AboutWithAdvancedValue(_peer));
 			SetupAboutPeerIdDrag(about.text, _peer);
 		}
+	}
+	if (!_topic) {
+		const auto id = MarsgramPeerIdText(_peer, true);
+		const auto idRaw = MarsgramPeerIdText(_peer, false);
+		const auto idLabel = addInfoOneLine(
+			tr::lng_marsgram_id_label(),
+			Data::MarsgramFeatureValue(
+				&_peer->session(),
+				Data::MarsgramFeature::ProfileId
+			) | rpl::map([=](bool shown) {
+				return shown
+					? tr::link(id, u"internal:marsgram_copy_id"_q)
+					: TextWithEntities();
+			}),
+			QString()).text;
+		const auto copy = [=](const QString &value) {
+			TextUtilities::SetClipboardText({ value });
+			if (const auto strong = weak.get()) {
+				strong->showToast(tr::lng_marsgram_id_copied(tr::now));
+			}
+		};
+		idLabel->overrideLinkClickHandler([=] {
+			copy(id);
+		});
+		idLabel->setContextMenuHook([=](
+				Ui::FlatLabel::ContextMenuRequest request) {
+			if (!request.selection.empty()) {
+				idLabel->fillContextMenu(request);
+				return;
+			}
+			request.menu->addAction(tr::lng_marsgram_id_copy(tr::now), [=] {
+				copy(id);
+			});
+			if (idRaw != id) {
+				request.menu->addAction(
+					tr::lng_marsgram_id_copy_raw(tr::now),
+					[=] { copy(idRaw); });
+			}
+		});
 	}
 	raw->toggleOn(tracker.atLeastOneShownValue());
 	raw->finishAnimating();

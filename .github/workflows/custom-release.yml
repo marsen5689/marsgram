@@ -1,6 +1,9 @@
 name: Custom Windows Release.
 
-# Builds a Release Telegram.exe (Windows x64) of this customized client.
+# Builds a Release Marsgram.exe (Windows x64) of this customized client and
+# publishes it as the GitHub Release "build-<run number>". The client checks
+# the latest release to update itself, so the release notes must keep the
+# "SHA256: <hash>" line and the tag must keep the "build-<number>" form.
 #
 # Repository secrets required:
 #   TDESKTOP_API_ID   - your api_id from https://my.telegram.org
@@ -37,7 +40,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 355
     permissions:
-      contents: read
+      contents: write
       actions: write
     outputs:
       libraries: ${{ steps.libraries.outcome }}
@@ -106,6 +109,7 @@ jobs:
       # Caches are restored and saved separately, so libraries built in a
       # run that stopped on the time limit are kept for the next run.
       - name: Restore ThirdParty cache.
+        id: third_party_cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
@@ -113,6 +117,7 @@ jobs:
           restore-keys: custom-third-party-${{ env.CACHE_KEY }}-
 
       - name: Restore Libraries cache.
+        id: libraries_cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.LibrariesPath }}
@@ -135,15 +140,25 @@ jobs:
         shell: bash
         run: find $LibrariesPath '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' ')' -type f ')' -o -empty ')' -delete
 
+      # Saved only when something was built (or the build was cut short),
+      # so unchanged libraries do not fill the 10 GB cache with copies.
       - name: Save ThirdParty cache.
-        if: always() && steps.libraries.conclusion != 'skipped'
+        if: >-
+          always() && steps.libraries.conclusion != 'skipped'
+          && (steps.libraries.outputs.fresh == 'true'
+            || steps.libraries.outcome != 'success'
+            || steps.third_party_cache.outputs.cache-matched-key == '')
         uses: actions/cache/save@v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: custom-third-party-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
       - name: Save Libraries cache.
-        if: always() && steps.libraries.conclusion != 'skipped'
+        if: >-
+          always() && steps.libraries.conclusion != 'skipped'
+          && (steps.libraries.outputs.fresh == 'true'
+            || steps.libraries.outcome != 'success'
+            || steps.libraries_cache.outputs.cache-matched-key == '')
         uses: actions/cache/save@v6
         with:
           path: ${{ env.LibrariesPath }}
@@ -190,6 +205,7 @@ jobs:
           call configure.bat x64 ^
           -D TDESKTOP_API_ID=%API_ID% ^
           -D TDESKTOP_API_HASH=%API_HASH% ^
+          -D MARSGRAM_BUILD_NUMBER=%GITHUB_RUN_NUMBER% ^
           -D CMAKE_CONFIGURATION_TYPES=Release ^
           -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
           -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
@@ -208,7 +224,7 @@ jobs:
         if: steps.telegram.outcome == 'success'
         run: |
           mkdir artifact
-          move %TBUILD%\%REPO_NAME%\out\Release\Telegram.exe artifact\
+          move %TBUILD%\%REPO_NAME%\out\Release\Telegram.exe artifact\Marsgram.exe
 
       # Saved even when the build failed or ran out of time, so the next run
       # continues from here instead of compiling everything again.
@@ -219,8 +235,8 @@ jobs:
           path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}\out
           key: custom-out-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
-      # Keeps only the newest build cache, so old ones do not push the
-      # libraries out of the 10 GB cache limit.
+      # Keeps only the newest build cache and the newest copy of the
+      # libraries, so old ones do not push the rest out of the 10 GB limit.
       - name: Remove old build caches.
         if: always() && steps.telegram.conclusion != 'skipped'
         shell: bash
@@ -230,15 +246,38 @@ jobs:
         run: |
           gh cache list --repo "$GITHUB_REPOSITORY" --key custom-out- --limit 100 --json id,key --jq ".[] | select(.key != \"$KEEP\") | .id" |
           while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
+          for prefix in custom-libs-release- custom-third-party-; do
+            gh cache list --repo "$GITHUB_REPOSITORY" --key "$prefix" --sort created_at --order desc --limit 100 --json id --jq '.[1:] | .[].id' |
+            while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
+          done
           gh cache list --repo "$GITHUB_REPOSITORY" --limit 100
 
       - uses: actions/upload-artifact@v7
         name: Upload artifact.
         if: steps.telegram.outcome == 'success'
         with:
-          name: Telegram-custom-x64-${{ github.sha }}
+          name: Marsgram-x64-${{ github.sha }}
           path: artifact\
           retention-days: 30
+
+      # The tag number is the one compiled into the executable, the client
+      # offers an update when the latest release has a bigger number.
+      - name: Publish release.
+        if: steps.telegram.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+          TITLE: Marsgram build ${{ github.run_number }}
+        run: |
+          HASH="$(sha256sum artifact/Marsgram.exe | awk '{ print $1 }')"
+          printf 'Commit: %s\n\nSHA256: %s\n' "$GITHUB_SHA" "$HASH" > notes.txt
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" artifact/Marsgram.exe --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.txt --latest
+          else
+            gh release create "$TAG" artifact/Marsgram.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.txt --latest
+          fi
 
   resume:
     name: Continue in a new run

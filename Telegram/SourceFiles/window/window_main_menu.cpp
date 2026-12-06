@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "calls/calls_instance.h"
 #include "core/application.h"
 #include "core/click_handler_types.h"
+#include "core/marsgram_updater.h"
 #include "data/data_changes.h"
 #include "data/data_document_media.h"
 #include "data/data_folder.h"
@@ -115,6 +116,45 @@ constexpr auto kPlayStatusLimit = 2;
 			? tr::lng_menu_change_status
 			: tr::lng_menu_set_status)(makeLink);
 	}) | rpl::flatten_latest();
+}
+
+void SetupMarsgramUpdateButton(not_null<Ui::VerticalLayout*> menu) {
+	using State = Core::MarsgramUpdateState;
+	using Type = State::Type;
+
+	const auto wrap = menu->add(
+		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+			menu,
+			object_ptr<Ui::VerticalLayout>(menu)));
+	const auto inner = wrap->entity();
+	wrap->toggleOn(Core::MarsgramUpdateStateValue(
+	) | rpl::map([](const State &state) {
+		return (state.type == Type::Downloading)
+			|| (state.type == Type::Available && state.canInstall);
+	}) | rpl::distinct_until_changed(), anim::type::instant);
+
+	const auto button = Settings::AddButtonWithLabel(
+		inner,
+		tr::lng_marsgram_update_install(),
+		Core::MarsgramUpdateStateValue(
+		) | rpl::map([](const State &state) -> QString {
+			return (state.type == Type::Downloading)
+				? (QString::number(state.percent) + '%')
+				: (state.type == Type::Available)
+				? tr::lng_marsgram_update_build(
+					tr::now,
+					lt_version,
+					QString::number(state.build))
+				: QString();
+		}),
+		st::mainMenuButton,
+		{ &st::menuIconDownload });
+	button->setClickedCallback([] {
+		Core::MarsgramUpdaterInstall();
+	});
+	inner->add(
+		object_ptr<Ui::PlainShadow>(inner),
+		{ 0, st::mainMenuSkip, 0, st::mainMenuSkip });
 }
 
 } // namespace
@@ -348,6 +388,7 @@ MainMenu::MainMenu(
 	setupAccountsToggle();
 	setupSetEmojiStatus();
 	setupAccounts();
+	SetupMarsgramUpdateButton(_menu);
 	setupArchive();
 	setupMenu();
 

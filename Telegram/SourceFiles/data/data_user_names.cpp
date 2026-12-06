@@ -54,7 +54,9 @@ void CollectiblePrices::resolve(
 	}
 	_requesting.emplace(key);
 	session->api().request(MTPfragment_GetCollectibleInfo(
-		MTP_inputCollectibleUsername(MTP_string(key))
+		key.startsWith('+')
+			? MTP_inputCollectiblePhone(MTP_string(key))
+			: MTP_inputCollectibleUsername(MTP_string(key))
 	)).done([=](const MTPfragment_CollectibleInfo &result) {
 		const auto &data = result.data();
 		_requesting.erase(key);

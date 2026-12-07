@@ -125,9 +125,13 @@ jobs:
           restore-keys: custom-libs-release-${{ env.CACHE_KEY }}-
 
       # Sets the output fresh=true when any library had to be built.
+      # dump_syms needs ATL, which the runner lacks for the 14.44 toolset;
+      # it only prepares crash report symbols, and crash reports are off.
       - name: Libraries.
         id: libraries
         timeout-minutes: 300
+        env:
+          SKIP_DUMPSYMS: '1'
         run: |
           call %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent > "%RUNNER_TEMP%\prepare.log" 2>&1
           set RESULT=%ERRORLEVEL%

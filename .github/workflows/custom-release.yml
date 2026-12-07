@@ -133,8 +133,9 @@ jobs:
         env:
           SKIP_DUMPSYMS: '1'
         run: |
-          rem Older caches lost the generated wallet_engine.cpp, rebuild that stage.
-          if not exist "%LibrariesPath%\tdesktop_rust\out\src\wallet_engine\wallet_engine.cpp" del /Q "%LibrariesPath%\cache_keys\tdesktop_rust" 2>nul
+          rem Older caches lost wallet_engine.cpp and the Rust checkouts it is
+          rem built from, so fetch those again and rebuild tdesktop_rust.
+          if not exist "%LibrariesPath%\tdesktop_rust\out\src\wallet_engine\wallet_engine.cpp" for %%s in (tlottie wallet-engine tinyasr tinylid tmath tmarkdown tdesktop_rust) do del /Q "%LibrariesPath%\cache_keys\%%s" 2>nul
           call %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent > "%RUNNER_TEMP%\prepare.log" 2>&1
           set RESULT=%ERRORLEVEL%
           type "%RUNNER_TEMP%\prepare.log"
@@ -144,7 +145,7 @@ jobs:
       - name: Free up some disk space.
         if: always() && steps.libraries.conclusion != 'skipped'
         shell: bash
-        run: find $LibrariesPath '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/qt6_windows7/*' -o -path '*/tdesktop_rust/out/src/*' -o -path '*/nv-codec-headers/*' ')' -type f ')' -o -empty ')' -delete
+        run: find $LibrariesPath '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/qt6_windows7/*' -o -path '*/tdesktop_rust/out/src/*' -o -path '*/nv-codec-headers/*' -o '(' '(' -path '*/tlottie/*' -o -path '*/wallet-engine/*' -o -path '*/tinyasr/*' -o -path '*/tinylid/*' -o -path '*/tmath/*' -o -path '*/tmarkdown/*' ')' ! -path '*/target/*' ! -path '*/.git/*' ')' ')' -type f ')' -o '(' -empty ! '(' -type f '(' -path '*/tlottie/*' -o -path '*/wallet-engine/*' -o -path '*/tinyasr/*' -o -path '*/tinylid/*' -o -path '*/tmath/*' -o -path '*/tmarkdown/*' ')' ! -path '*/target/*' ! -path '*/.git/*' ')' ')' ')' -delete
 
       # Saved only when something was built (or the build was cut short),
       # so unchanged libraries do not fill the 10 GB cache with copies.

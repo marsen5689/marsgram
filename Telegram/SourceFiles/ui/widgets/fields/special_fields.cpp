@@ -7,8 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/widgets/fields/special_fields.h"
 
-#include "lang/lang_keys.h"
 #include "countries/countries_instance.h" // Countries::ValidPhoneCode
+#include "lang/lang_keys.h"
+
 #include "styles/style_widgets.h"
 
 #include <QtCore/QRegularExpression>
@@ -423,7 +424,10 @@ void PhoneInput::correctValue(
 	}
 
 	QString newText;
-	int oldPos(nowCursor), newPos(-1), oldLen(now.length()), digitCount = qMin(digits.size(), kMaxPhoneCodeLength + kMaxPhoneTailLength);
+	int oldPos(nowCursor), newPos(-1), oldLen(now.length()), digitCount
+		= std::min(
+		int(digits.size()),
+		kMaxPhoneCodeLength + kMaxPhoneTailLength);
 
 	bool inPart = !_pattern.isEmpty(), plusFound = false;
 	int curPart = 0, leftInPart = inPart ? _pattern.at(curPart) : 0;

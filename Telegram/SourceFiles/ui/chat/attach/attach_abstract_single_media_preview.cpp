@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/ui_utility.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -111,8 +112,8 @@ void AbstractSingleMediaPreview::preparePreview(QImage preview) {
 	if (_animated && drawBackground()) {
 		auto limitW = st::sendMediaPreviewSize;
 		auto limitH = st::confirmMaxHeight;
-		maxW = qMax(preview.width(), 1);
-		maxH = qMax(preview.height(), 1);
+		maxW = std::max(preview.width(), 1);
+		maxH = std::max(preview.height(), 1);
 		if (maxW * limitH > maxH * limitW) {
 			if (maxW < limitW) {
 				maxH = maxH * limitW / maxW;
@@ -137,16 +138,18 @@ void AbstractSingleMediaPreview::preparePreview(QImage preview) {
 	}
 	_previewWidth = st::sendMediaPreviewSize;
 	if (preview.width() < _previewWidth) {
-		_previewWidth = qMax(preview.width(), kMinPreviewWidth);
+		_previewWidth = std::max(preview.width(), kMinPreviewWidth);
 	}
-	auto maxthumbh = qMin(qRound(1.5 * _previewWidth), st::confirmMaxHeight);
-	_previewHeight = qRound(originalHeight
+	auto maxthumbh = std::min(
+		int(base::SafeRound(1.5 * _previewWidth)),
+		st::confirmMaxHeight);
+	_previewHeight = int(base::SafeRound(originalHeight
 		* float64(_previewWidth)
-		/ originalWidth);
+		/ originalWidth));
 	if (_previewHeight > maxthumbh) {
-		_previewWidth = qRound(_previewWidth
+		_previewWidth = int(base::SafeRound(_previewWidth
 			* float64(maxthumbh)
-			/ _previewHeight);
+			/ _previewHeight));
 		accumulate_max(_previewWidth, kMinPreviewWidth);
 		_previewHeight = maxthumbh;
 	}
@@ -261,7 +264,7 @@ void AbstractSingleMediaPreview::paintEvent(QPaintEvent *e) {
 		p.setBrush(st::msgDateImgBg);
 
 		{
-			PainterHighQualityEnabler hq(p);
+			auto hq = PainterHighQualityEnabler(p);
 			p.drawEllipse(inner);
 		}
 

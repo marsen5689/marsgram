@@ -270,6 +270,12 @@ jobs:
           TAG: build-${{ github.run_number }}
           TITLE: Marsgram build ${{ github.run_number }}
         run: |
+          # A snapshot published with "[no release]" in its message is a
+          # test build: the exe stays in the run artifacts and the in-app
+          # updater does not offer it.
+          case "$(git -C "$TBUILD/$REPO_NAME" log -1 --format=%B)" in
+            *"[no release]"*) echo "Test build, release skipped."; exit 0 ;;
+          esac
           HASH="$(sha256sum artifact/Marsgram.exe | awk '{ print $1 }')"
           printf 'Commit: %s\n\nSHA256: %s\n' "$GITHUB_SHA" "$HASH" > notes.txt
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then

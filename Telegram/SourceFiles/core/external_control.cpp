@@ -109,9 +109,11 @@ void RequestEnableAutomation() {
 			u"Just to be sure — confirm once more to enable local "
 			u"automation."_q,
 			[=] {
-				Core::App().settings().writePref<bool>(
-					kAutomationKey,
-					true);
+				if (!Core::App().passcodeLocked()) {
+					Core::App().settings().writePref<bool>(
+						kAutomationKey,
+						true);
+				}
 				box->closeBox();
 			});
 	};
@@ -127,7 +129,9 @@ void RequestEnableAutomation() {
 			u"user account can control the app."_q,
 			[=] {
 				box->closeBox();
-				show->showBox(Box(second));
+				if (!Core::App().passcodeLocked()) {
+					show->showBox(Box(second));
+				}
 			});
 	};
 	show->show(Box(first));
@@ -223,6 +227,7 @@ void RequestEnableAutomation() {
 }
 
 [[nodiscard]] QByteArray HandleLock() {
+	// Match the shortcut's verified lock availability.
 	if (!App().domain().local().hasLocalPasscode()) {
 		return Error(u"no local passcode set"_q);
 	}
@@ -257,10 +262,16 @@ void RequestEnableAutomation() {
 	return u"system"_q;
 }
 
+[[nodiscard]] QString ProxyAddress(const MTP::ProxyData &proxy) {
+	return (proxy.type == MTP::ProxyData::Type::Web)
+		? proxy.webAddress()
+		: proxy.host;
+}
+
 [[nodiscard]] QString ProxyLabel(const MTP::ProxyData &proxy) {
 	return ProxyTypeName(proxy.type)
 		+ u" "_q
-		+ proxy.host
+		+ ProxyAddress(proxy)
 		+ u":"_q
 		+ QString::number(proxy.port);
 }
@@ -309,7 +320,7 @@ void ShowUndoToast(const QString &text, Fn<void()> undo) {
 		auto object = QJsonObject();
 		object.insert(u"id"_q, index++);
 		object.insert(u"type"_q, ProxyTypeName(proxy.type));
-		object.insert(u"host"_q, proxy.host);
+		object.insert(u"host"_q, ProxyAddress(proxy));
 		object.insert(u"port"_q, int(proxy.port));
 		object.insert(u"selected"_q, (proxy == selected));
 		list.append(object);
@@ -585,6 +596,9 @@ QByteArray HandleExternalControl(const QString &command) {
 	if (!IsAppLaunched()) {
 		return Error(u"application is not launched"_q);
 	} else if (!AutomationEnabled()) {
+		if (App().passcodeLocked()) {
+			return Error(u"application is locked"_q);
+		}
 		RequestEnableAutomation();
 		return Error(u"local automation is disabled — confirm in the "
 			u"Telegram window to enable"_q);

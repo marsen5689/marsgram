@@ -7,22 +7,23 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "passport/ui/passport_details_row.h"
 
-#include "lang/lang_keys.h"
-#include "base/invoke_queued.h"
 #include "base/platform/base_platform_info.h"
+#include "base/qt/qt_common_adapters.h"
+#include "base/invoke_queued.h"
+#include "countries/countries_instance.h"
+#include "lang/lang_keys.h"
+#include "ui/boxes/country_select_box.h"
+#include "ui/layers/box_content.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/fields/masked_input_field.h"
-#include "ui/widgets/labels.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
+#include "ui/widgets/labels.h"
 #include "ui/wrap/slide_wrap.h"
-#include "ui/layers/box_content.h"
-#include "ui/boxes/country_select_box.h"
 #include "ui/painter.h"
-#include "countries/countries_instance.h"
+
 #include "styles/style_layers.h"
 #include "styles/style_passport.h"
-#include "base/qt/qt_common_adapters.h"
 
 #include <QtCore/QRegularExpression>
 
@@ -726,8 +727,12 @@ void DateRow::paintEvent(QPaintEvent *e) {
 	auto borderOpacity = _a_borderOpacity.value(_borderVisible ? 1. : 0.);
 	if (_st.borderActive && (borderOpacity > 0.)) {
 		auto borderStart = std::clamp(_borderAnimationStart, 0, width);
-		auto borderFrom = qRound(borderStart * (1. - borderShownDegree));
-		auto borderTo = borderStart + qRound((width - borderStart) * borderShownDegree);
+		auto borderFrom
+			= int(base::SafeRound(borderStart * (1. - borderShownDegree)));
+		const auto borderRest = width - borderStart;
+		const auto shownTo
+			= int(base::SafeRound(borderRest * borderShownDegree));
+		auto borderTo = borderStart + shownTo;
 		if (borderTo > borderFrom) {
 			auto borderFg = anim::brush(_st.borderFgActive, _st.borderFgError, errorDegree);
 			p.setOpacity(borderOpacity);

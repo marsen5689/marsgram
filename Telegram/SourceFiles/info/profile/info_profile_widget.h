@@ -20,6 +20,7 @@ namespace Info::Profile {
 class InnerWidget;
 class TabsHost;
 struct MembersState;
+struct TabsState;
 
 struct GroupReactionOrigin {
 	not_null<PeerData*> group;
@@ -55,12 +56,11 @@ public:
 	void setMembersState(std::unique_ptr<MembersState> state);
 	[[nodiscard]] std::unique_ptr<MembersState> membersState();
 
-	void setActiveTab(const QString &id) {
-		_activeTab = id;
-	}
-	[[nodiscard]] QString activeTab() const {
-		return _activeTab;
-	}
+	void setTabsState(std::unique_ptr<TabsState> state);
+	[[nodiscard]] std::unique_ptr<TabsState> tabsState();
+
+	void setNativeProfile(bool native);
+	[[nodiscard]] bool nativeProfile() const;
 
 	~Memento();
 
@@ -73,8 +73,9 @@ private:
 		Origin origin);
 
 	std::unique_ptr<MembersState> _membersState;
+	std::unique_ptr<TabsState> _tabsState;
 	Origin _origin;
-	QString _activeTab;
+	bool _nativeProfile = false;
 
 };
 
@@ -118,6 +119,7 @@ private:
 	base::unique_qptr<Ui::RpWidget> _tabsStripFloat;
 	base::weak_qptr<TabsHost> _tabsHost;
 	base::weak_qptr<Ui::RpWidget> _tabsStrip;
+	bool _nativeProfile = false;
 
 };
 

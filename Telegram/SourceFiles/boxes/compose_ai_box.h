@@ -17,6 +17,7 @@ struct RichPage;
 
 namespace Main {
 class Session;
+class SessionShow;
 } // namespace Main
 
 namespace Ui {
@@ -44,6 +45,9 @@ struct ComposeAiBoxArgs {
 
 void ComposeAiBox(not_null<Ui::GenericBox*> box, ComposeAiBoxArgs &&args);
 void ShowComposeAiBox(std::shared_ptr<Ui::Show> show, ComposeAiBoxArgs &&args);
+void ShowComposeAiError(
+	std::shared_ptr<Main::SessionShow> show,
+	const QString &error);
 void ShowAiTranslateBox(
 	std::shared_ptr<Ui::Show> show,
 	not_null<Main::Session*> session,

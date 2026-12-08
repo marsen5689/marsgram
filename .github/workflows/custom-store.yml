@@ -1,0 +1,194 @@
+name: Custom Microsoft Store package.
+
+# Builds the Microsoft Store version of Marsgram (DESKTOP_APP_SPECIAL_TARGET
+# uwp64) and packs it into Marsgram.x64.msix, left in the run artifacts for a
+# manual upload to Partner Center. Started by hand only, it publishes nothing.
+#
+# The libraries come from the cache of custom-release.yml: run that workflow
+# first if this one reports they are missing. The Store build has no object
+# cache of its own, so the libraries stay within the 10 GB cache limit, and
+# every run compiles Marsgram from scratch (about 3 hours).
+#
+# The package identity comes from Partner Center (Product identity page):
+# set the repository variables STORE_IDENTITY_NAME (Package/Identity/Name),
+# STORE_PUBLISHER (Package/Identity/Publisher, "CN=...") and
+# STORE_PUBLISHER_DISPLAY_NAME. Without them the package gets test values,
+# good for checking the build but not accepted by the Store.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: custom-store-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  windows:
+    name: Windows x64 Store
+    runs-on: windows-latest
+    timeout-minutes: 355
+
+    env:
+      PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Prepare directories.
+        shell: pwsh
+        run: |
+          $c = (Get-PSDrive C).Free
+          $d = (Get-PSDrive D).Free
+          if ($d -ge $c) { $root = 'D:\TBuild' } else { $root = "$env:USERPROFILE\TBuild" }
+          Write-Host "Build root: $root"
+          New-Item -ItemType Directory -Force "$root\Libraries" | Out-Null
+          cmd /c mklink /d "$env:GITHUB_WORKSPACE\TBuild" "$root"
+          "TBUILD=$env:GITHUB_WORKSPACE\TBuild" >> $env:GITHUB_ENV
+          "LibrariesPath=$env:GITHUB_WORKSPACE\TBuild\Libraries\win64" >> $env:GITHUB_ENV
+
+      - name: Get repository name.
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
+
+      - name: Clone.
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      # The same cache key as in custom-release.yml, so its libraries are used.
+      - name: First set up.
+        shell: bash
+        run: |
+          DOCPATH=$TBUILD/$REPO_NAME/docs/building-win.md
+          SDK="$(grep "SDK version" $DOCPATH | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> $GITHUB_ENV
+
+          echo "$(sha256sum $TBUILD/$REPO_NAME/$PREPARE_PATH | awk '{ print $1 }')" >> CACHE_KEY.txt
+          echo "$SDK" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
+
+      - uses: Eden-CI/msvc-dev-cmd@master
+        name: Native Tools Command Prompt.
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: '14.44'
+
+      - name: NuGet sources.
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore ThirdParty cache.
+        id: third_party_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: custom-third-party-${{ env.CACHE_KEY }}-
+          restore-keys: custom-third-party-${{ env.CACHE_KEY }}-
+
+      - name: Restore Libraries cache.
+        id: libraries_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: custom-libs-release-${{ env.CACHE_KEY }}-
+          restore-keys: custom-libs-release-${{ env.CACHE_KEY }}-
+
+      - name: Check libraries.
+        if: >-
+          steps.third_party_cache.outputs.cache-matched-key == ''
+          || steps.libraries_cache.outputs.cache-matched-key == ''
+        run: |
+          echo Cached libraries for this version were not found. Run the "Custom Windows Release." workflow first.
+          exit /b 1
+
+      # The runner has 16 GB of memory, which is not enough for parallel
+      # compilation of the larger files (C1060 "compiler is out of heap space").
+      - name: Page file.
+        uses: al-cheb/configure-pagefile-action@v1.5
+        with:
+          minimum-size: 16GB
+          maximum-size: 32GB
+          disk-root: "D:"
+
+      - name: Telegram Desktop build.
+        timeout-minutes: 320
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          if "%API_ID%"=="" (
+            echo Repository secrets TDESKTOP_API_ID and TDESKTOP_API_HASH are not set.
+            exit /b 1
+          )
+          cd %TBUILD%\%REPO_NAME%\Telegram
+
+          call configure.bat x64 ^
+          -D TDESKTOP_API_ID=%API_ID% ^
+          -D TDESKTOP_API_HASH=%API_HASH% ^
+          -D DESKTOP_APP_SPECIAL_TARGET=uwp64 ^
+          -D MARSGRAM_BUILD_NUMBER=%GITHUB_RUN_NUMBER% ^
+          -D CMAKE_CONFIGURATION_TYPES=Release ^
+          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+          if errorlevel 1 exit /b 1
+
+          cmake --build ..\out --config Release --target Telegram --parallel
+
+      # The same layout as the official Store package (Telegram/build/build.bat).
+      # The Store needs the last version number to be 0 and every upload to
+      # have a bigger version, so the run number goes into the third one.
+      - name: Pack.
+        shell: pwsh
+        env:
+          IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME || 'Marsgram.Test' }}
+          PUBLISHER: ${{ vars.STORE_PUBLISHER || 'CN=Marsgram Test' }}
+          PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME || 'Marsgram' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = "$env:TBUILD\$env:REPO_NAME"
+          $release = "$repo\out\Release"
+          $appx = "$release\AppX"
+          New-Item -ItemType Directory -Force "$appx\modules\x64\d3d" | Out-Null
+          Copy-Item "$repo\Telegram\Resources\uwp\AppX\*" $appx -Recurse -Force
+
+          $versionFile = Get-Content "$repo\Telegram\build\version"
+          $version = ($versionFile | Select-String '^AppVersionStr\s+(\d+)\.(\d+)\.(\d+)').Matches[0].Groups
+          $build = [int]$version[3].Value * 1000 + [int]$env:GITHUB_RUN_NUMBER
+          $packageVersion = "$($version[1].Value).$($version[2].Value).$build.0"
+          Write-Host "Package version: $packageVersion"
+
+          $manifest = "$appx\AppxManifest.xml"
+          $text = Get-Content $manifest -Raw
+          $text = $text.Replace('MARSGRAM_IDENTITY_NAME', $env:IDENTITY_NAME)
+          $text = $text.Replace('MARSGRAM_PUBLISHER_DISPLAY_NAME', [Security.SecurityElement]::Escape($env:PUBLISHER_DISPLAY_NAME))
+          $text = $text.Replace('MARSGRAM_PUBLISHER', [Security.SecurityElement]::Escape($env:PUBLISHER))
+          $text = $text.Replace('ProcessorArchitecture="ARCHITECTURE"', 'ProcessorArchitecture="x64"')
+          $text = $text -replace '(<Identity[^>]*\sVersion=")[^"]*"', "`${1}$packageVersion`""
+          Set-Content $manifest $text -Encoding utf8
+
+          Copy-Item "$release\Telegram.exe", "$release\StartupTask.exe" $appx
+          Copy-Item "$release\modules\x64\TelegramWidgetHelper.exe" "$appx\modules\x64\"
+          Copy-Item "$release\modules\x64\d3d\d3dcompiler_47.dll" "$appx\modules\x64\d3d\"
+
+          Push-Location "$repo\Telegram"
+          makepri new /pr Resources\uwp\AppX\ /cf Resources\uwp\priconfig.xml /mn $manifest /of "$appx\resources.pri"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Pop-Location
+
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          MakeAppx.exe pack /d $appx /l /p artifact\Marsgram.x64.msix
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item $manifest artifact\
+          Get-ChildItem artifact
+
+      - uses: actions/upload-artifact@v7
+        name: Upload artifact.
+        with:
+          name: Marsgram-Store-x64-${{ github.run_number }}
+          path: artifact\
+          retention-days: 30

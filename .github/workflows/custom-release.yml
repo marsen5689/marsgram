@@ -28,6 +28,8 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
+      - '.github/workflows/custom-store.yml'
+      - 'Telegram/Resources/uwp/**'
 
 concurrency:
   group: custom-release-${{ github.ref }}

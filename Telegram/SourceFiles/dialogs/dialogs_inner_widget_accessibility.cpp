@@ -575,7 +575,7 @@ QString SubItemValue(
 			return {};
 		}
 		QStringList tags;
-		const auto &list = row->history()->session().data().chatsFilters().list();
+		const auto &list = entry->session().data().chatsFilters().list();
 		for (const auto &filter : list) {
 			if (!entry->inChatList(filter.id())
 				|| (filter.id() == filterId)) {

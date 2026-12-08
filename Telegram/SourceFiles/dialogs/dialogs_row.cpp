@@ -407,7 +407,11 @@ Row::~Row() {
 const style::DialogRow &Row::ComputeSt(
 		not_null<const Entry*> entry,
 		FilterId filterId) {
-	if (const auto history = entry->asHistory()) {
+	if (entry->asForeignChat()) {
+		return entry->hasChatsFilterTags(filterId)
+			? st::taggedDialogRow
+			: st::defaultDialogRow;
+	} else if (const auto history = entry->asHistory()) {
 		const auto hasTags = entry->hasChatsFilterTags(filterId);
 		const auto wideRow = history->peer->displayAsForum()
 			|| history->amMonoforumAdmin();
@@ -424,7 +428,8 @@ const style::DialogRow &Row::ComputeSt(
 
 void Row::recountHeight(float64 narrowRatio, FilterId filterId) {
 	const auto &st = ComputeSt(_id.entry(), filterId);
-	_height = ((&st == &st::defaultDialogRow) || !_id.history())
+	_height = ((&st == &st::defaultDialogRow)
+		|| (!_id.history() && !_id.entry()->asForeignChat()))
 		? st::defaultDialogRow.height
 		: anim::interpolate(
 			st.height,

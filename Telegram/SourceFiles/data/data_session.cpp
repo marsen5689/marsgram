@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_emoji_statuses.h"
 #include "data/data_file_origin.h"
 #include "data/data_folder.h"
+#include "data/data_foreign_chats.h"
 #include "data/data_forum.h"
 #include "data/data_forum_icons.h"
 #include "data/data_forum_topic.h"
@@ -447,6 +448,8 @@ Session::Session(not_null<Main::Session*> session)
 	subscribeForTopicRepliesLists();
 
 	crl::on_main(_session, [=] {
+		StartForeignChats(_session);
+
 		AmPremiumValue(
 			_session
 		) | rpl::on_next([=] {
@@ -2909,6 +2912,9 @@ void Session::applyPinnedChats(
 		});
 	}
 	chatsList(folder)->pinned()->applyList(this, list);
+	if (!folder) {
+		ReapplyForeignChatsPinned(_session, FilterId());
+	}
 	notifyPinnedDialogsOrderUpdated();
 }
 
@@ -3127,6 +3133,9 @@ void Session::clearPinnedChats(Data::Folder *folder) {
 		_pinnedCommunitiesNotLoaded.clear();
 	}
 	chatsList(folder)->pinned()->clear();
+	if (!folder) {
+		ReapplyForeignChatsPinned(_session, FilterId());
+	}
 }
 
 void Session::reorderTwoPinnedChats(
@@ -5778,7 +5787,8 @@ void Session::refreshChatListEntry(Dialogs::Key key) {
 	if (event) {
 		_chatListEntryRefreshes.fire(std::move(event));
 	}
-	if (!history) {
+	const auto foreign = entry->asForeignChat();
+	if (!history && !foreign) {
 		return;
 	}
 	const auto refreshInFilter = [&](FilterId id, bool contains) {
@@ -5801,14 +5811,18 @@ void Session::refreshChatListEntry(Dialogs::Key key) {
 	};
 	for (const auto &filter : _chatsFilters->list()) {
 		if (const auto id = filter.id()) {
-			refreshInFilter(id, filter.contains(history));
+			refreshInFilter(id, foreign
+				? ForeignChatInFilter(foreign, id)
+				: filter.contains(history));
 		}
 	}
 	for (const auto id : Data::ActiveSmartTabFilterIds(_session)) {
-		refreshInFilter(id, Data::SmartTabContains(id, history));
+		refreshInFilter(id, foreign
+			? Data::SmartTabContains(id, foreign->history(), true)
+			: Data::SmartTabContains(id, history));
 	}
 
-	if (creating) {
+	if (creating && history) {
 		if (const auto from = history->peer->migrateFrom()) {
 			if (const auto migrated = historyLoaded(from)) {
 				removeChatListEntry(migrated);

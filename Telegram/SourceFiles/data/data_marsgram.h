@@ -27,6 +27,7 @@ enum class MarsgramFeature : uchar {
 	HoverPreview,
 	MultiChat,
 	LastseenSeconds,
+	ForeignChats,
 
 	kCount,
 };

@@ -365,10 +365,13 @@ std::vector<FilterId> AllSmartTabFilterIds() {
 	return result;
 }
 
-bool SmartTabContains(FilterId id, not_null<History*> history) {
+bool SmartTabContains(
+		FilterId id,
+		not_null<History*> history,
+		bool ignoreFolder) {
 	if (!IsSmartTabFilterId(id)
-		|| !history->folderKnown()
-		|| history->folder()) {
+		|| (!ignoreFolder
+			&& (!history->folderKnown() || history->folder()))) {
 		return false;
 	}
 	return Contains(SmartTab(kFilterIdBase - id), history);

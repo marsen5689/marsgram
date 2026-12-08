@@ -71,6 +71,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_file_origin.h"
 #include "data/data_flags.h"
 #include "data/data_folder.h"
+#include "data/data_foreign_chats.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
 #include "data/data_group_call.h"
@@ -90,6 +91,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_news_section.h"
 #include "dialogs/ui/chat_search_in.h"
 #include "history/view/history_view_chat_section.h"
+#include "history/view/history_view_foreign_chat.h"
 #include "history/view/history_view_scheduled_section.h"
 #include "history/view/history_view_subsection_tabs.h"
 #include "info/channel_statistics/earn/earn_icons.h"
@@ -702,6 +704,10 @@ void OpenPeerWithSidebar(
 		const SectionShow &params,
 		MsgId msgId) {
 	const auto controller = navigation->parentController();
+	if (controller->embedded()) {
+		navigation->showPeerHistory(peer, params, msgId);
+		return;
+	}
 	auto &columns = controller->columns();
 	const auto tabbedPinned = columns.tabbedSelectorSectionEnabled();
 	columns.setThirdSectionInfoEnabled(true);
@@ -1687,6 +1693,9 @@ void SessionNavigation::searchMessages(
 		const QString &query,
 		Dialogs::Key inChat,
 		PeerData *searchFrom) {
+	if (parentController()->embedded() && !inChat) {
+		return;
+	}
 	parentController()->content()->searchMessages(query, inChat, searchFrom);
 }
 
@@ -1736,14 +1745,16 @@ struct SessionController::CachedTheme {
 
 SessionController::SessionController(
 	not_null<Main::Session*> session,
-	not_null<Controller*> window)
+	not_null<Controller*> window,
+	EmbeddedSessionHost *embeddedHost)
 : SessionNavigation(session)
 , _window(window)
 , _emojiInteractions(
 	std::make_unique<ChatHelpers::EmojiInteractions>(session))
 , _chatPreviewManager(std::make_unique<ChatPreviewManager>(this))
 , _isPrimary(window->isPrimary())
-, _hasDialogs(window->id().hasChatsList())
+, _hasDialogs(!embeddedHost && window->id().hasChatsList())
+, _embeddedHost(embeddedHost)
 , _sendingAnimation(
 	std::make_unique<Ui::MessageSendingAnimationController>(this))
 , _tabbedSelector(
@@ -1791,7 +1802,7 @@ SessionController::SessionController(
 			}
 		}
 	}, _lifetime);
-	if (_isPrimary) {
+	if (_isPrimary && !_embeddedHost) {
 		crl::on_main(base::make_weak(this), [=] {
 			Theme::CheckChatThemeWallPaper(this);
 		});
@@ -1806,7 +1817,7 @@ SessionController::SessionController(
 		}
 	}, _lifetime);
 
-	if (_isPrimary) {
+	if (_isPrimary && !_embeddedHost) {
 		session->data().communityAdminPromotions(
 		) | rpl::on_next([=](not_null<ChannelData*> community) {
 			crl::on_main(this, [=] {
@@ -1869,7 +1880,9 @@ SessionController::SessionController(
 		enoughSpaceForFiltersValue() | rpl::skip(1) | rpl::to_empty,
 		Core::App().settings().chatFiltersHorizontalChanges() | rpl::to_empty,
 		session->data().chatsFilters().changed()
-	) | rpl::on_next([=] {
+	) | rpl::filter([=] {
+		return !_embeddedHost;
+	}) | rpl::on_next([=] {
 		if (!_filtersActivated) {
 			processFiltersMenu();
 		}
@@ -1920,7 +1933,9 @@ SessionController::SessionController(
 	}, _lifetime);
 
 	session->api().globalPrivacy().suggestArchiveAndMute(
-	) | rpl::take(1) | rpl::on_next([=] {
+	) | rpl::filter([=] {
+		return !_embeddedHost;
+	}) | rpl::take(1) | rpl::on_next([=] {
 		session->api().globalPrivacy().reload(crl::guard(this, [=] {
 			if (!session->api().globalPrivacy().archiveAndMuteCurrent()) {
 				suggestArchiveAndMute();
@@ -1940,10 +1955,12 @@ SessionController::SessionController(
 
 	session->addWindow(this);
 
-	crl::on_main(this, [=] {
-		activateFirstChatsFilter();
-		setupPremiumToast();
-	});
+	if (!_embeddedHost) {
+		crl::on_main(this, [=] {
+			activateFirstChatsFilter();
+			setupPremiumToast();
+		});
+	}
 
 #if _DEBUG // TEST: Auto-open craft box on startup
 	constexpr auto kGiftsCount = 4;
@@ -2108,6 +2125,10 @@ void SessionController::showEditPeerBox(PeerData *peer) {
 }
 
 void SessionController::init() {
+	if (_embeddedHost) {
+		setupScreenshotProtection();
+		return;
+	}
 	if (session().supportMode()) {
 		session().supportHelper().registerWindow(this);
 	}
@@ -2456,7 +2477,17 @@ void SessionController::showForum(
 		const SectionShow &params,
 		MsgId showAtMsgId) {
 	const auto forced = params.forceTopicsList;
-	if (showForumInDifferentWindow(forum, params, showAtMsgId)) {
+	if (_embeddedHost) {
+		const auto id = SeparateId(
+			(forum->peer()->useSubsectionTabs()
+				? SeparateType::Chat
+				: SeparateType::Forum),
+			forum->history());
+		if (CanShowSeparateWindow(id)) {
+			Core::App().ensureSeparateWindowFor(id, showAtMsgId);
+		}
+		return;
+	} else if (showForumInDifferentWindow(forum, params, showAtMsgId)) {
 		return;
 	} else if (!forced && forum->peer()->useSubsectionTabs()) {
 		const auto active = (showAtMsgId == ShowAtUnreadMsgId)
@@ -2657,7 +2688,13 @@ bool SessionController::chatEntryHistoryMove(int steps) {
 }
 
 bool SessionController::jumpToChatListEntry(Dialogs::RowDescriptor row) {
-	if (const auto thread = row.key.thread()) {
+	const auto foreign = row.key
+		? row.key.entry()->asForeignChat()
+		: nullptr;
+	if (foreign) {
+		HistoryView::ShowForeignChat(this, foreign->history());
+		return true;
+	} else if (const auto thread = row.key.thread()) {
 		showThread(
 			thread,
 			row.fullId.msg,
@@ -2763,12 +2800,16 @@ bool SessionController::switchInlineQuery(
 
 Dialogs::RowDescriptor SessionController::resolveChatNext(
 		Dialogs::RowDescriptor from) const {
-	return content()->resolveChatNext(from);
+	return _embeddedHost
+		? Dialogs::RowDescriptor()
+		: content()->resolveChatNext(from);
 }
 
 Dialogs::RowDescriptor SessionController::resolveChatPrevious(
 		Dialogs::RowDescriptor from) const {
-	return content()->resolveChatPrevious(from);
+	return _embeddedHost
+		? Dialogs::RowDescriptor()
+		: content()->resolveChatPrevious(from);
 }
 
 void SessionController::pushToChatEntryHistory(Dialogs::RowDescriptor row) {
@@ -2973,6 +3014,9 @@ SessionController::ShrinkResult SessionController::shrinkDialogsAndThirdColumns(
 }
 
 bool SessionController::canShowThirdSection() const {
+	if (_embeddedHost) {
+		return false;
+	}
 	auto currentLayout = computeColumnLayout();
 	auto minimalExtendBy = minimalThreeColumnWidth()
 		- currentLayout.bodyWidth;
@@ -3386,7 +3430,7 @@ void SessionController::showInNewWindow(
 void SessionController::openInSplitPane(
 		not_null<Data::Thread*> thread,
 		MsgId msgId) {
-	if (!isPrimary()) {
+	if (!isPrimary() || _embeddedHost) {
 		showThread(thread, msgId, SectionShow::Way::ClearStack);
 		return;
 	}
@@ -3430,12 +3474,27 @@ void SessionController::showPeerHistory(
 			}
 		}
 	}
+	if (_embeddedHost) {
+		showPeerHistoryEmbedded(peerId, params, msgId);
+		return;
+	}
 	content()->showHistory(peerId, params, msgId);
 }
 
 void SessionController::showMessage(
 		not_null<const HistoryItem*> item,
 		const SectionShow &params) {
+	if (_embeddedHost) {
+		if (item->isScheduled()) {
+			showSection(
+				std::make_shared<HistoryView::ScheduledMemento>(
+					item->history()),
+				params);
+		} else {
+			showPeerHistory(item->history()->peer->id, params, item->id);
+		}
+		return;
+	}
 	_window->invokeForSessionController(
 		&item->history()->session().account(),
 		item->history()->peer,
@@ -3490,6 +3549,10 @@ void SessionController::cancelUploadLayer(not_null<HistoryItem*> item) {
 void SessionController::showSection(
 		std::shared_ptr<SectionMemento> memento,
 		const SectionShow &params) {
+	if (_embeddedHost) {
+		showSectionEmbedded(std::move(memento), params);
+		return;
+	}
 	if (!params.thirdColumn
 		&& widget()->showSectionInExistingLayer(memento.get(), params)) {
 		return;
@@ -3497,7 +3560,66 @@ void SessionController::showSection(
 	content()->showSection(std::move(memento), params);
 }
 
+void SessionController::showSectionEmbedded(
+		std::shared_ptr<SectionMemento> memento,
+		const SectionShow &params) {
+	if (widget()->showSectionInExistingLayer(memento.get(), params)) {
+		return;
+	} else if (_embeddedHost->embeddedShowInternal(memento.get(), params)) {
+		if (params.activation != anim::activation::background) {
+			window().hideSettingsAndLayer();
+		}
+		return;
+	}
+	const auto layerRect = content()->parentWidget()->rect();
+	if (auto layer = memento->createLayer(this, layerRect)) {
+		if (params.activation != anim::activation::background) {
+			hideLayer(anim::type::instant);
+		}
+		showSpecialLayer(std::move(layer));
+		return;
+	}
+	_embeddedHost->embeddedShowSection(std::move(memento), params);
+}
+
+void SessionController::showPeerHistoryEmbedded(
+		PeerId peerId,
+		const SectionShow &params,
+		MsgId msgId) {
+	if (!peerId) {
+		_embeddedHost->embeddedClearStack(params);
+		return;
+	}
+	auto history = session().data().history(peerId);
+	if (const auto migrated = history->peer->migrateTo()) {
+		history = migrated->owner().history(migrated);
+		if (msgId > 0) {
+			msgId = -msgId;
+		}
+	}
+	const auto peer = history->peer;
+	const auto unavailable = peer->computeUnavailableReason();
+	if (!unavailable.isEmpty()) {
+		show(Ui::MakeInformBox(unavailable));
+	} else if (peer->isForum()
+		&& !peer->useSubsectionTabs()
+		&& !peer->viewForumAsMessages()) {
+		showForum(peer->forum(), params, msgId);
+	} else {
+		showSectionEmbedded(
+			std::make_shared<HistoryView::ChatMemento>(
+				HistoryView::ChatViewId{ .history = history },
+				msgId,
+				params.highlight),
+			params);
+	}
+}
+
 void SessionController::showBackFromStack(const SectionShow &params) {
+	if (_embeddedHost) {
+		_embeddedHost->embeddedShowBack(params);
+		return;
+	}
 	const auto bad = [&] {
 		// If we show a currently-being-destroyed topic, then
 		// skip it and show back one more.

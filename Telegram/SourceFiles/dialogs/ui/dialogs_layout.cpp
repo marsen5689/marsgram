@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_channel.h"
 #include "data/data_drafts.h"
 #include "data/data_folder.h"
+#include "data/data_foreign_chats.h"
 #include "data/data_forum_topic.h"
 #include "data/data_peer_values.h"
 #include "data/data_saved_sublist.h"
@@ -451,6 +452,41 @@ void PaintDialogDate(
 	PaintRowTopRight(p, resolved.text, rectForName, context, resolved.width);
 }
 
+void PaintForeignAccountBadge(
+		Painter &p,
+		not_null<const Data::ForeignChat*> chat,
+		const PaintContext &context) {
+	const auto user = chat->history()->session().user();
+	const auto size = st::dialogsForeignBadgeSize;
+	const auto stroke = st::dialogsForeignBadgeStroke;
+	const auto x = context.st->padding.left()
+		+ st::dialogsForeignBadgeSkip.x();
+	const auto y = context.st->padding.top()
+		+ st::dialogsForeignBadgeSkip.y();
+	const auto bg = context.active
+		? st::dialogsBgActive
+		: context.selected
+		? st::dialogsBgOver
+		: context.currentBg;
+	user->loadUserpic();
+
+	auto hq = PainterHighQualityEnabler(p);
+	p.setPen(Qt::NoPen);
+	p.setBrush(bg);
+	p.drawEllipse(
+		x - stroke,
+		y - stroke,
+		size + 2 * stroke,
+		size + 2 * stroke);
+	user->paintUserpicLeft(
+		p,
+		chat->accountUserpicView(),
+		x,
+		y,
+		context.width,
+		size);
+}
+
 template <typename PaintItemCallback>
 void PaintRow(
 		Painter &p,
@@ -470,6 +506,7 @@ void PaintRow(
 		const FakeRow *fakeRow,
 		BadgesState badgesState,
 		base::flags<Flag> flags,
+		bool pinned,
 		PaintItemCallback &&paintItemCallback) {
 	const auto supportMode = entry->session().supportMode();
 	if (supportMode) {
@@ -643,8 +680,7 @@ void PaintRow(
 		// Unlike the Archive folder (fixed on top), a collapsed community is
 		// a movable pinned entry, so it shows the pinned icon when pinned and
 		// without an unread counter, exactly like an ordinary chat.
-		const auto displayPinnedIcon = entry->isPinnedDialog(context.filter)
-			&& (context.filter || !entry->fixedOnTopIndex());
+		const auto displayPinnedIcon = pinned;
 		const auto availableWidth = PaintWideCounter(
 			p,
 			context,
@@ -691,8 +727,7 @@ void PaintRow(
 		auto availableWidth = namewidth;
 		if (const auto used = PaintRightButton(p, context)) {
 			availableWidth -= used;
-		} else if (entry->isPinnedDialog(context.filter)
-			&& (context.filter || !entry->fixedOnTopIndex())) {
+		} else if (pinned) {
 			auto &icon = ThreeStateIcon(
 				st::dialogsPinnedIcon,
 				context.active,
@@ -793,8 +828,7 @@ void PaintRow(
 		auto availableWidth = namewidth;
 		if (const auto used = PaintRightButton(p, context)) {
 			availableWidth -= used;
-		} else if (entry->isPinnedDialog(context.filter)
-			&& (context.filter || !entry->fixedOnTopIndex())) {
+		} else if (pinned) {
 			auto &icon = ThreeStateIcon(
 				st::dialogsPinnedIcon,
 				context.active,
@@ -837,8 +871,7 @@ void PaintRow(
 		if (hintDateShown) {
 			PaintDialogDate(p, entry, fakeRow, date, rectForName, context);
 		}
-		if (entry->isPinnedDialog(context.filter)
-			&& (context.filter || !entry->fixedOnTopIndex())) {
+		if (pinned) {
 			auto &icon = ThreeStateIcon(
 				st::dialogsPinnedIcon,
 				context.active,
@@ -1166,9 +1199,17 @@ void RowPainter::Paint(
 		not_null<const Row*> row,
 		VideoUserpic *videoUserpic,
 		const PaintContext &context) {
-	const auto entry = row->entry();
-	const auto history = row->history();
-	const auto thread = row->thread();
+	const auto rowEntry = row->entry();
+	const auto foreign = rowEntry->asForeignChat();
+	const auto history = foreign
+		? foreign->history().get()
+		: row->history();
+	const auto thread = foreign
+		? static_cast<Data::Thread*>(history)
+		: row->thread();
+	const auto entry = foreign
+		? not_null<Entry*>(history)
+		: rowEntry;
 	const auto sublist = row->sublist();
 	const auto peer = history ? history->peer.get() : nullptr;
 	const auto badgesState = entry->chatListBadgesState();
@@ -1202,9 +1243,9 @@ void RowPainter::Paint(
 			: TimeId(0);
 		return std::max({ itemDate, draftDate, hintDate });
 	}();
-	const auto displayPinnedIcon = badgesState.empty()
-		&& entry->isPinnedDialog(context.filter)
-		&& (context.filter || !entry->fixedOnTopIndex());
+	const auto pinned = rowEntry->isPinnedDialog(context.filter)
+		&& (context.filter || !rowEntry->fixedOnTopIndex());
+	const auto displayPinnedIcon = badgesState.empty() && pinned;
 
 	const auto from = history
 		? (history->peer->migrateTo()
@@ -1297,9 +1338,9 @@ void RowPainter::Paint(
 		entry,
 		videoUserpic,
 		from,
-		entry->chatListPeerBadge(),
+		rowEntry->chatListPeerBadge(),
 		[=] { entry->updateChatListEntry(); },
-		entry->chatListNameText(),
+		rowEntry->chatListNameText(),
 		nullptr,
 		item,
 		cloudDraft,
@@ -1308,7 +1349,11 @@ void RowPainter::Paint(
 		nullptr,
 		badgesState,
 		flags,
+		pinned,
 		paintItemCallback);
+	if (foreign) {
+		PaintForeignAccountBadge(p, foreign, context);
+	}
 }
 
 void RowPainter::Paint(
@@ -1420,6 +1465,8 @@ void RowPainter::Paint(
 		row,
 		badgesState,
 		flags,
+		(entry->isPinnedDialog(context.filter)
+			&& (context.filter || !entry->fixedOnTopIndex())),
 		paintItemCallback);
 }
 

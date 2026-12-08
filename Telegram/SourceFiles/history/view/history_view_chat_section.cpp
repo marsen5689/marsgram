@@ -420,13 +420,13 @@ ChatWidget::ChatWidget(
 		.mode = ComposeControls::Mode::Normal,
 		.sendMenuDetails = [=] { return sendMenuDetails(); },
 		.regularWindow = controller,
-		.stickerOrEmojiChosen = splitPane
+		.stickerOrEmojiChosen = (splitPane || controller->embedded())
 			? rpl::producer<ChatHelpers::FileChosen>()
 			: controller->stickerOrEmojiChosen(),
 		.customPlaceholder = _botKeyboardPlaceholder.value(),
 		.features = [&] {
 			auto result = ChatHelpers::ComposeFeatures();
-			if (splitPane) {
+			if (splitPane || controller->embedded()) {
 				result.commonTabbedPanel = false;
 			}
 			return result;

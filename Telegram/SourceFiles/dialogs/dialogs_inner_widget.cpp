@@ -1279,6 +1279,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 					continue;
 				}
 				if (active
+					&& history
 					&& (filter.flags() & Data::ChatFilter::Flag::NoRead)
 					&& !filter.contains(history, true)) {
 					// Hack for History::fakeUnreadWhileOpened().
@@ -2701,6 +2702,8 @@ RowDescriptor InnerWidget::computeChatPreviewRow() const {
 		} else if (const auto topic = peer->forumTopicFor(topicId)) {
 			return { topic, FullMsgId() };
 		}
+	} else if (result.key && result.key.entry()->asForeignChat()) {
+		return {};
 	}
 	return { result.key, result.message.fullId };
 }
@@ -3930,7 +3933,9 @@ Row *InnerWidget::shownRowByKey(Key key) {
 		}
 	} else {
 		const auto history = entry->asHistory();
-		if (!entry->asFolder() && (!history || history->folder())) {
+		if (!entry->asFolder()
+			&& !entry->asForeignChat()
+			&& (!history || history->folder())) {
 			return nullptr;
 		}
 	}

@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
 #include "data/data_histories.h"
+#include "data/data_foreign_chats.h"
 #include "data/data_marsgram.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
@@ -54,6 +55,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_smart_tabs_strip.h"
 #include "dialogs/dialogs_top_bar_suggestion.h"
 #include "history/view/history_view_contact_status.h"
+#include "history/view/history_view_foreign_chat.h"
 #include "history/view/history_view_group_call_bar.h"
 #include "history/view/history_view_requests_bar.h"
 #include "history/view/history_view_top_bar_widget.h"
@@ -101,6 +103,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_connecting_widget.h"
 #include "window/window_controller.h"
 #include "window/window_main_menu.h"
+#include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
 
@@ -849,6 +852,24 @@ void Widget::setupSwipeBack() {
 
 void Widget::chosenRow(const ChosenRow &row) {
 	storiesToggleExplicitExpand(false);
+
+	const auto foreign = row.key
+		? row.key.entry()->asForeignChat()
+		: nullptr;
+	if (foreign) {
+		const auto history = foreign->history();
+		const auto id = Window::SeparateId(history->peer);
+		if (row.newWindow && Window::CanShowSeparateWindow(id)) {
+			Core::App().ensureSeparateWindowFor(id);
+		} else {
+			HistoryView::ShowForeignChat(controller(), history);
+			hideChildList();
+		}
+		if (row.filteredRow && !session().supportMode()) {
+			escape({ .jumpBackToSearchedChat = true, .leaveSearch = true });
+		}
+		return;
+	}
 
 	if (!row.sponsoredRandomId.isEmpty()) {
 		auto &messages = session().sponsoredMessages();

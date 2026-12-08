@@ -950,6 +950,9 @@ void MainWidget::sendBotCommand(Bot::SendCommandRequest request) {
 	const auto type = _mainSection
 		? _mainSection->sendBotCommand(request)
 		: Window::SectionActionResult::Fallback;
+	if (&request.peer->session() != &session()) {
+		return;
+	}
 	if (type == Window::SectionActionResult::Fallback) {
 		_controller->showPeerHistory(
 			request.peer,
@@ -987,6 +990,12 @@ void MainWidget::searchMessages(
 		const QString &query,
 		Dialogs::Key inChat,
 		PeerData *searchFrom) {
+	if (inChat && (&inChat.entry()->session() != &session())) {
+		if (_mainSection) {
+			_mainSection->searchInChatEmbedded(query, inChat, searchFrom);
+		}
+		return;
+	}
 	const auto complex = Data::HashtagWithUsernameFromQuery(query);
 	if (!complex.username.isEmpty()) {
 		_controller->showPeerByLink(Window::PeerByLinkInfo{
@@ -1540,6 +1549,9 @@ void MainWidget::showChooseReportMessages(
 				std::move(doneCopy));
 	};
 	if (!attempt()) {
+		if (&peer->session() != &session()) {
+			return;
+		}
 		_history->setChooseReportMessagesDetails(reportInput, done);
 		_controller->showPeerHistory(
 			peer,
@@ -1561,7 +1573,9 @@ void MainWidget::clearChooseReportMessages() {
 void MainWidget::toggleChooseChatTheme(
 		not_null<PeerData*> peer,
 		std::optional<bool> show) {
-	if (!_mainSection || !_mainSection->toggleChooseChatTheme(peer, show)) {
+	if (_mainSection && _mainSection->toggleChooseChatTheme(peer, show)) {
+		return;
+	} else if (&peer->session() == &session()) {
 		_history->toggleChooseChatTheme(peer, show);
 	}
 }
@@ -3518,6 +3532,9 @@ auto MainWidget::thirdSectionForCurrentMainSection(
 void MainWidget::updateThirdColumnToCurrentChat(
 		Dialogs::Key key,
 		bool canWrite) {
+	if (key && key.entry()->asForeignChat()) {
+		key = Dialogs::Key();
+	}
 	auto saveOldThirdSection = [&] {
 		if (saveThirdSectionToStackBack()) {
 			_stack.back()->setThirdSectionMemento(

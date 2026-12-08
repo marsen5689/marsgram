@@ -575,6 +575,13 @@ void BuildChatsListSection(SectionBuilder &builder) {
 		.icon = &st::menuIconShowInChat,
 		.keywords = { u"preview"_q, u"hover"_q, u"userpic"_q },
 	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::ForeignChats,
+		.id = u"marsgram/foreign_chats"_q,
+		.title = tr::lng_marsgram_foreign_chats(),
+		.icon = &st::menuIconAddAccount,
+		.keywords = { u"account"_q, u"chats"_q, u"another"_q },
+	});
 
 	builder.addSkip();
 	builder.addDividerText(tr::lng_marsgram_chats_about());

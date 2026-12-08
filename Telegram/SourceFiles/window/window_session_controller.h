@@ -227,6 +227,22 @@ struct SectionShow {
 
 class SessionController;
 
+class EmbeddedSessionHost {
+public:
+	virtual bool embeddedShowInternal(
+		not_null<SectionMemento*> memento,
+		const SectionShow &params) = 0;
+	virtual void embeddedShowSection(
+		std::shared_ptr<SectionMemento> memento,
+		const SectionShow &params) = 0;
+	virtual void embeddedShowBack(const SectionShow &params) = 0;
+	virtual void embeddedClearStack(const SectionShow &params) = 0;
+
+protected:
+	~EmbeddedSessionHost() = default;
+
+};
+
 class SessionNavigation : public base::has_weak_ptr {
 public:
 	explicit SessionNavigation(not_null<Main::Session*> session);
@@ -428,8 +444,13 @@ class SessionController : public SessionNavigation {
 public:
 	SessionController(
 		not_null<Main::Session*> session,
-		not_null<Controller*> window);
+		not_null<Controller*> window,
+		EmbeddedSessionHost *embeddedHost = nullptr);
 	~SessionController();
+
+	[[nodiscard]] bool embedded() const {
+		return _embeddedHost != nullptr;
+	}
 
 	[[nodiscard]] Controller &window() const {
 		return *_window;
@@ -787,6 +808,13 @@ private:
 	void init();
 	void setupShortcuts();
 	void setupScreenshotProtection();
+	void showSectionEmbedded(
+		std::shared_ptr<SectionMemento> memento,
+		const SectionShow &params);
+	void showPeerHistoryEmbedded(
+		PeerId peerId,
+		const SectionShow &params,
+		MsgId msgId);
 	void checkOpenedFilter();
 	void suggestArchiveAndMute();
 	void activateFirstChatsFilter();
@@ -857,6 +885,7 @@ private:
 	const std::unique_ptr<ChatPreviewManager> _chatPreviewManager;
 	const bool _isPrimary = false;
 	const bool _hasDialogs = false;
+	EmbeddedSessionHost * const _embeddedHost = nullptr;
 
 	mutable std::shared_ptr<ChatHelpers::Show> _cachedShow;
 

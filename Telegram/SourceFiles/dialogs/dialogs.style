@@ -190,6 +190,10 @@ dialogsOnlineBadgeDuration: 150;
 dialogsCallBadgeSize: 16px;
 dialogsCallBadgeSkip: point(-3px, -3px);
 
+dialogsForeignBadgeSize: 16px;
+dialogsForeignBadgeStroke: 2px;
+dialogsForeignBadgeSkip: point(-2px, -2px);
+
 dialogsSubscriptionBadgeSize: 16px;
 dialogsSubscriptionBadgeSkip: point(-4px, -4px);
 dialogsSubscriptionBadgeOutlineTwice: 3px;

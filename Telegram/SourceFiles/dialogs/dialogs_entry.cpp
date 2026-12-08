@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_changes.h"
 #include "data/data_chat_filters.h"
 #include "data/data_folder.h"
+#include "data/data_foreign_chats.h"
 #include "data/data_forum_topic.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
@@ -106,6 +107,8 @@ Entry::Entry(not_null<Data::Session*> owner, Type type)
 	? (Flag::IsThread | Flag::IsForumTopic)
 	: (type == Type::SavedSublist)
 	? (Flag::IsThread | Flag::IsSavedSublist)
+	: (type == Type::ForeignChat)
+	? Flag::IsForeignChat
 	: Flag(0)) {
 }
 
@@ -132,7 +135,7 @@ Data::Forum *Entry::asForum() {
 }
 
 Data::Folder *Entry::asFolder() {
-	return (_flags & Flag::IsThread)
+	return (_flags & (Flag::IsThread | Flag::IsForeignChat))
 		? nullptr
 		: static_cast<Data::Folder*>(this);
 }
@@ -152,6 +155,12 @@ Data::ForumTopic *Entry::asTopic() {
 Data::SavedSublist *Entry::asSublist() {
 	return (_flags & Flag::IsSavedSublist)
 		? static_cast<Data::SavedSublist*>(this)
+		: nullptr;
+}
+
+Data::ForeignChat *Entry::asForeignChat() {
+	return (_flags & Flag::IsForeignChat)
+		? static_cast<Data::ForeignChat*>(this)
 		: nullptr;
 }
 
@@ -177,6 +186,10 @@ const Data::ForumTopic *Entry::asTopic() const {
 
 const Data::SavedSublist *Entry::asSublist() const {
 	return const_cast<Entry*>(this)->asSublist();
+}
+
+const Data::ForeignChat *Entry::asForeignChat() const {
+	return const_cast<Entry*>(this)->asForeignChat();
 }
 
 void Entry::pinnedIndexChanged(FilterId filterId, int was, int now) {

@@ -62,7 +62,8 @@ void SetSmartTabsList(
 [[nodiscard]] std::vector<FilterId> AllSmartTabFilterIds();
 [[nodiscard]] bool SmartTabContains(
 	FilterId id,
-	not_null<History*> history);
+	not_null<History*> history,
+	bool ignoreFolder = false);
 
 [[nodiscard]] QString SmartTabTitle(SmartTab tab);
 [[nodiscard]] Ui::FilterIcon SmartTabDefaultIcon(SmartTab tab);

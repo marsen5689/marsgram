@@ -520,7 +520,7 @@ void TopBarWidget::showCallMenu() {
 }
 
 void TopBarWidget::toggleInfoSection() {
-	if (_splitPane) {
+	if (_splitPane || _controller->embedded()) {
 		infoClicked();
 		return;
 	}

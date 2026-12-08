@@ -68,6 +68,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum_topic.h"
 #include "data/data_ghost_read.h"
 #include "data/data_histories.h"
+#include "data/data_foreign_chats.h"
 #include "data/data_marsgram.h"
 #include "data/data_media_types.h"
 #include "data/data_peer_values.h"
@@ -102,6 +103,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session_settings.h"
 #include "mainwidget.h"
 #include "media/stories/media_stories_post.h"
+#include "menu/menu_action_with_thumbnail.h"
 #include "menu/menu_check_item.h"
 #include "menu/menu_mark_as_read.h"
 #include "menu/menu_mute.h"
@@ -128,6 +130,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/vertical_layout.h"
 #include "ui/basic_click_handlers.h"
 #include "ui/delayed_activation.h"
+#include "ui/dynamic_thumbnails.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "wallet/wallet_panel.h"
@@ -142,6 +145,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h"
 #include "styles/style_layers.h"
+#include "styles/style_media_player.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_premium.h"
 #include "styles/style_share_box.h"
@@ -313,6 +317,7 @@ private:
 	void fillContextMenuActions();
 	void fillSearchResultMenuActions();
 	void fillMonoforumPeerActions();
+	void fillForeignChatActions(not_null<Data::ForeignChat*> chat);
 
 	void addHidePromotion();
 	void addTogglePin();
@@ -325,6 +330,7 @@ private:
 	void addNewWindow(bool addSeparator = true);
 	void addUngroup();
 	void addToggleFolder();
+	void addToAnotherAccount();
 	void addToggleUnreadMark();
 	void addSendReadReceipt();
 	void addJumpToStart();
@@ -745,6 +751,60 @@ void Filler::addToggleFolder() {
 			FillChooseFilterMenu(controller, menu, history);
 		},
 		.submenuSt = &st::foldersMenu,
+	});
+}
+
+void Filler::addToAnotherAccount() {
+	const auto history = _request.key.history();
+	if (_topic
+		|| !history
+		|| !history->inChatList()
+		|| (_request.section == Section::SubsectionTabsMenu)) {
+		return;
+	}
+	const auto targets = Data::ForeignChatTargets(&history->session());
+	if (targets.empty()) {
+		return;
+	}
+	const auto show = _controller->uiShow();
+	const auto source = base::make_weak(&history->session());
+	_addAction(PeerMenuCallback::Args{
+		.text = tr::lng_marsgram_foreign_add(tr::now),
+		.handler = nullptr,
+		.icon = &st::menuIconAddAccount,
+		.fillSubmenu = [=](not_null<Ui::PopupMenu*> menu) {
+			for (const auto &target : targets) {
+				const auto weak = base::make_weak(target);
+				const auto name = target->user()->name();
+				const auto handler = [=] {
+					const auto strong = weak.get();
+					if (!strong || !source.get()) {
+						return;
+					}
+					const auto has = Data::HasForeignChat(strong, history);
+					if (!has) {
+						Data::AddForeignChat(strong, history);
+					}
+					show->showToast(has
+						? tr::lng_marsgram_foreign_already(
+							tr::now,
+							lt_name,
+							name)
+						: tr::lng_marsgram_foreign_added(
+							tr::now,
+							lt_name,
+							name));
+				};
+				menu->addAction(base::make_unique_q<Menu::ActionWithThumbnail>(
+					menu->menu(),
+					menu->menu()->st(),
+					name,
+					handler,
+					Ui::MakeUserpicThumbnail(target->user(), true),
+					st::menuIconAddAccount.width()));
+			}
+		},
+		.submenuSt = &st::popupMenuWithIcons,
 	});
 }
 
@@ -1860,7 +1920,12 @@ void Filler::addSendMoney() {
 }
 
 void Filler::fill() {
-	if (_folder) {
+	const auto foreign = _request.key
+		? _request.key.entry()->asForeignChat()
+		: nullptr;
+	if (foreign) {
+		fillForeignChatActions(foreign);
+	} else if (_folder) {
 		fillArchiveActions();
 	} else if (_sublist && _peer->isSelf()) {
 		fillSavedSublistActions();
@@ -2077,6 +2142,7 @@ void Filler::fillContextMenuActions() {
 	addSendReadReceipt();
 	addToggleTopicClosed();
 	addToggleFolder();
+	addToAnotherAccount();
 	if (const auto user = _peer->asUser()) {
 		if (!user->isContact()) {
 			addBlockUser();
@@ -2087,6 +2153,51 @@ void Filler::fillContextMenuActions() {
 	addDeleteChat();
 	addLeaveChat();
 	addDeleteTopic();
+}
+
+void Filler::fillForeignChatActions(not_null<Data::ForeignChat*> chat) {
+	const auto weak = base::make_weak(chat);
+	const auto filterId = _request.filterId;
+	const auto pinned = chat->isPinnedDialog(filterId);
+	if (pinned || Data::ForeignChatCanPin(chat, filterId)) {
+		_addAction(
+			(pinned
+				? tr::lng_context_unpin_from_top(tr::now)
+				: tr::lng_context_pin_to_top(tr::now)),
+			[=] {
+				if (const auto strong = weak.get()) {
+					Data::SetForeignChatPinned(strong, filterId, !pinned);
+				}
+			},
+			pinned ? &st::menuIconUnpin : &st::menuIconPin);
+	}
+	if (chat->owner().chatsFilters().has()) {
+		_addAction(PeerMenuCallback::Args{
+			.text = tr::lng_filters_menu_add(tr::now),
+			.handler = nullptr,
+			.icon = &st::menuIconAddToFolder,
+			.fillSubmenu = [=](not_null<Ui::PopupMenu*> menu) {
+				for (const auto &filter : chat->owner().chatsFilters().list()) {
+					const auto id = filter.id();
+					if (!id) {
+						continue;
+					}
+					const auto in = Data::ForeignChatInFilter(chat, id);
+					menu->addAction(filter.title().text.text, [=] {
+						if (const auto strong = weak.get()) {
+							Data::SetForeignChatInFilter(strong, id, !in);
+						}
+					}, in ? &st::mediaPlayerMenuCheck : nullptr);
+				}
+			},
+			.submenuSt = &st::popupMenuWithIcons,
+		});
+	}
+	_addAction(tr::lng_marsgram_foreign_remove(tr::now), [=] {
+		if (const auto strong = weak.get()) {
+			Data::RemoveForeignChat(strong);
+		}
+	}, &st::menuIconRemove);
 }
 
 void Filler::fillSearchResultMenuActions() {

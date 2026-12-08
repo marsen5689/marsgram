@@ -971,7 +971,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_marsgram_folders_userpic" = "Аватарка над списком папок";
 "lng_marsgram_recent_clear_sure" = "Очистить панель недавних чатов? Закреплённые чаты останутся на месте, переписка в чатах не удаляется.";
 "lng_marsgram_recent_disable" = "Отключить";
-"lng_marsgram_chats_about" = "Автосортировка раскладывает чаты по вкладкам над поиском. Панель недавних чатов — ряд аватарок над списком чатов, значки на ней показывают непрочитанные сообщения, упоминания и реакции. Аватарка над списком папок открывает «Избранное».";
+"lng_marsgram_chats_about" = "Автосортировка раскладывает чаты по вкладкам над поиском. Панель недавних чатов — ряд аватарок над списком чатов, значки на ней показывают непрочитанные сообщения, упоминания и реакции. Аватарка над списком папок открывает «Избранное». «Чаты других аккаунтов» добавляют в меню чата пункт «Добавить в другой аккаунт»: чат появляется в списке чатов выбранного аккаунта со значком исходного аккаунта, и отвечать в нём можно без переключения аккаунта.";
 "lng_marsgram_notify_title" = "Уведомления";
 "lng_marsgram_notify_enable" = "Уведомлять от выбранных чатов";
 "lng_marsgram_notify_sound" = "Звук для выбранных чатов";
@@ -1007,6 +1007,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_marsgram_split_close" = "Закрыть панель";
 "lng_marsgram_split_too_narrow" = "Слишком узкое окно для ещё одного чата.";
 "lng_marsgram_lastseen_seconds" = "Секунды во времени «был(а) в сети»";
+"lng_marsgram_foreign_chats" = "Чаты других аккаунтов в списке чатов";
+"lng_marsgram_foreign_add" = "Добавить в другой аккаунт";
+"lng_marsgram_foreign_remove" = "Убрать из этого аккаунта";
+"lng_marsgram_foreign_added" = "Чат добавлен в аккаунт «{name}».";
+"lng_marsgram_foreign_already" = "Чат уже есть в аккаунте «{name}».";
 "lng_marsgram_updates_title" = "Обновления";
 "lng_marsgram_updates_auto" = "Проверять обновления";
 "lng_marsgram_update_check" = "Проверить сейчас";

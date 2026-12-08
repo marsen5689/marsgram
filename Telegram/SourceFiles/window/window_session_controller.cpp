@@ -2862,9 +2862,19 @@ int SessionController::dialogsSmallColumnWidth() const {
 		+ st::defaultDialogRow.padding.left();
 }
 
+int SessionController::minimalChatsWidth() const {
+	if (const auto main = widget()->sessionContent()) {
+		const auto count = main->splitPanesCount();
+		if (count > 0) {
+			return (count + 1) * st::columnMinimalWidthSplit;
+		}
+	}
+	return st::columnMinimalWidthMain;
+}
+
 int SessionController::minimalThreeColumnWidth() const {
 	return (_hasDialogs ? st::columnMinimalWidthLeft : 0)
-		+ st::columnMinimalWidthMain
+		+ minimalChatsWidth()
 		+ st::columnMinimalWidthThird;
 }
 
@@ -2942,7 +2952,7 @@ SessionController::ShrinkResult SessionController::shrinkDialogsAndThirdColumns(
 		int dialogsWidth,
 		int thirdWidth,
 		int bodyWidth) const {
-	auto chatWidth = st::columnMinimalWidthMain;
+	auto chatWidth = minimalChatsWidth();
 	if (dialogsWidth + thirdWidth + chatWidth <= bodyWidth) {
 		return { dialogsWidth, thirdWidth };
 	}
@@ -3358,6 +3368,9 @@ void SessionController::showInNewWindow(
 		? (active.thread() == id.thread && id.type == SeparateType::Chat)
 		: false;
 	const auto toSeparate = [=] {
+		if (id.thread && id.type == SeparateType::Chat) {
+			content()->closeSplitPaneForThread(id.thread);
+		}
 		Core::App().ensureSeparateWindowFor(id, msgId);
 	};
 	if (fromActive) {
@@ -3368,6 +3381,16 @@ void SessionController::showInNewWindow(
 	} else {
 		toSeparate();
 	}
+}
+
+void SessionController::openInSplitPane(
+		not_null<Data::Thread*> thread,
+		MsgId msgId) {
+	if (!isPrimary()) {
+		showThread(thread, msgId, SectionShow::Way::ClearStack);
+		return;
+	}
+	content()->openInSplitPane(thread, msgId);
 }
 
 void SessionController::toggleChooseChatTheme(

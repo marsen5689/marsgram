@@ -925,6 +925,14 @@ topBarCloseChoose: IconButton(topBarSearch) {
 	iconPosition: point(10px, -1px);
 	rippleAreaPosition: point(7px, 7px);
 }
+topBarSplitClose: IconButton(topBarSearch) {
+	width: 44px;
+	icon: icon {{ "info/info_close", menuIconFg }};
+	iconOver: icon {{ "info/info_close", menuIconFgOver }};
+	iconPosition: point(-1px, -1px);
+	rippleAreaPosition: point(2px, 7px);
+}
+topBarSplitActiveLineHeight: 2px;
 topBarSkip: -5px;
 topBarCallSkip: -1px;
 topBarMenuToggle: IconButton(topBarSearch) {

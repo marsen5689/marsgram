@@ -631,6 +631,20 @@ void BuildMessagesSection(SectionBuilder &builder) {
 		.icon = &st::menuIconInfo,
 		.keywords = { u"id"_q, u"profile"_q, u"peer"_q },
 	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::MultiChat,
+		.id = u"marsgram/multi_chat"_q,
+		.title = tr::lng_marsgram_multi_chat(),
+		.icon = &st::menuIconNewWindow,
+		.keywords = { u"split"_q, u"multi"_q, u"chat"_q },
+	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::LastseenSeconds,
+		.id = u"marsgram/lastseen_seconds"_q,
+		.title = tr::lng_marsgram_lastseen_seconds(),
+		.icon = &st::menuIconTimer,
+		.keywords = { u"lastseen"_q, u"online"_q, u"seconds"_q, u"time"_q },
+	});
 
 	builder.addSkip();
 	builder.addDividerText(tr::lng_marsgram_messages_about());

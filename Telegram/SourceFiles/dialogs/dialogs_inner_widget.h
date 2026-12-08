@@ -103,6 +103,7 @@ struct ChosenRow {
 	bool communityBadgeClick : 1 = false;
 	bool filteredRow : 1 = false;
 	bool newWindow : 1 = false;
+	bool splitPane : 1 = false;
 };
 
 struct SearchRequestType {

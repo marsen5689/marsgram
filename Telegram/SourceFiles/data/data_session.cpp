@@ -469,6 +469,27 @@ Session::Session(not_null<Main::Session*> session)
 			}
 		}, _lifetime);
 
+		MarsgramFeatureValue(
+			_session,
+			MarsgramFeature::LastseenSeconds
+		) | rpl::skip(1) | rpl::on_next([=] {
+			auto refresh = std::vector<not_null<UserData*>>();
+			for (const auto &[peerId, peer] : _peers) {
+				if (const auto user = peer->asUser()) {
+					if (!user->lastseen().isHidden()
+						&& !user->isBot()
+						&& !user->isServiceUser()) {
+						refresh.push_back(user);
+					}
+				}
+			}
+			for (const auto &user : refresh) {
+				_session->changes().peerUpdated(
+					user,
+					PeerUpdate::Flag::OnlineStatus);
+			}
+		}, _lifetime);
+
 		_stories->loadMore(Data::StorySourcesList::NotHidden);
 	});
 

@@ -117,8 +117,11 @@ public:
 	ChatWidget(
 		QWidget *parent,
 		not_null<Window::SessionController*> controller,
-		ChatViewId id);
+		ChatViewId id,
+		bool splitPane = false);
 	~ChatWidget();
+
+	void setSplitState(bool active, Fn<void()> closeCallback);
 
 	[[nodiscard]] ChatViewId id() const {
 		return _id;
@@ -639,6 +642,8 @@ private:
 	bool _loaded = false;
 	bool _maybeSendStart = false;
 	bool _sentFromScheduledTip = false;
+	const bool _splitPane = false;
+	Fn<void()> _splitCloseCallback;
 	History *_supportPreloadHistory = nullptr;
 	int _supportPreloadRequest = 0;
 
@@ -670,6 +675,10 @@ public:
 		not_null<Window::SessionController*> controller,
 		Window::Column column,
 		const QRect &geometry) override;
+	object_ptr<ChatWidget> createSplitWidget(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller,
+		const QRect &geometry);
 
 	[[nodiscard]] ChatViewId id() const {
 		return _id;

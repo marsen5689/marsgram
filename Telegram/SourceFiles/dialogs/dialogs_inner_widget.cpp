@@ -6439,6 +6439,11 @@ bool InnerWidget::chooseRow(
 			ChosenRow row,
 			Qt::KeyboardModifiers modifiers) {
 		row.newWindow = (modifiers & Qt::ControlModifier);
+		row.splitPane = !row.newWindow
+			&& (modifiers & Qt::ShiftModifier)
+			&& Data::MarsgramFeatureEnabled(
+				&session(),
+				Data::MarsgramFeature::MultiChat);
 		row.userpicClick = isUserpicPressOnWide();
 		row.communityBadgeClick = isCommunityBadgePressOnNarrow();
 		return row;

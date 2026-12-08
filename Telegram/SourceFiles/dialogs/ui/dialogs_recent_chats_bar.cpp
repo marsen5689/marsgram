@@ -612,6 +612,20 @@ void RecentChatsBar::contextMenuEvent(QContextMenuEvent *e) {
 	_menu = base::make_unique_q<Ui::PopupMenu>(
 		this,
 		st::popupMenuWithIcons);
+	if (controller->isPrimary()
+		&& Data::MarsgramFeatureEnabled(
+			session,
+			Data::MarsgramFeature::MultiChat)
+		&& (!peer->isForum()
+			|| peer->useSubsectionTabs()
+			|| peer->viewForumAsMessages())) {
+		_menu->addAction(
+			tr::lng_marsgram_open_split(tr::now),
+			[=] {
+				controller->openInSplitPane(peer->owner().history(peer));
+			},
+			&st::menuIconNewWindow);
+	}
 	_menu->addAction(
 		(pinned
 			? tr::lng_context_unpin_from_top(tr::now)

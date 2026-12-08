@@ -42,6 +42,7 @@ windowShellUnavailablePadding: margins(24px, 24px, 24px, 24px);
 columnMinimalWidthLeft: 260px;
 columnMaximalWidthLeft: 540px;
 columnMinimalWidthMain: 380px;
+columnMinimalWidthSplit: 340px;
 columnMinimalWidthThird: 292px;
 columnMaximalWidthThird: 392px;
 

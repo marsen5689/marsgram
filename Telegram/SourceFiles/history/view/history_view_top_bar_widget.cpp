@@ -175,13 +175,15 @@ TopBarWidget::TopBarWidget(
 		_controller->searchInChatValue()
 	) | rpl::combine_previous(
 		std::make_tuple(Dialogs::Key(), Dialogs::Key())
-	) | rpl::map([](
+	) | rpl::map([=](
 			const std::tuple<Dialogs::Key, Dialogs::Key> &previous,
 			const std::tuple<Dialogs::Key, Dialogs::Key> &current) {
 		const auto &active = std::get<0>(current);
 		const auto &search = std::get<1>(current);
-		const auto activeChanged = (active != std::get<0>(previous));
-		const auto searchInChat = search && (active == search);
+		const auto activeChanged = !_splitPane
+			&& (active != std::get<0>(previous));
+		const auto searchInChat = search
+			&& ((_splitPane ? _activeChat.key : active) == search);
 		return std::make_tuple(searchInChat, activeChanged);
 	}) | rpl::on_next([=](
 			bool searchInActiveChat,
@@ -422,16 +424,61 @@ void TopBarWidget::showPeerMenu() {
 							_menu->st().shadow).left(),
 					st::topBarMenuPosition.y()))));
 	} else {
+		const auto menuRight = (_splitClose && !_splitClose->isHidden())
+			? (_menuToggle->x() + _menuToggle->width())
+			: width();
 		_menu->setForcedOrigin(Ui::PanelAnimation::Origin::TopRight);
 		_menu->popup(Ui::PopupMenu::ConstrainToParentScreen(
 			_menu,
 			mapToGlobal(
 				QPoint(
-					width()
+					menuRight
 						+ st::topBarMenuPosition.x()
 						+ Ui::BoxShadow::ExtendFor(
 							_menu->st().shadow).right(),
 					st::topBarMenuPosition.y()))));
+	}
+}
+
+void TopBarWidget::setSplitPane(bool splitPane) {
+	if (_splitPane == splitPane) {
+		return;
+	}
+	_splitPane = splitPane;
+	updateInfoToggleActive();
+	updateControlsVisibility();
+}
+
+void TopBarWidget::setSplitActive(bool active) {
+	if (_splitActive == active) {
+		return;
+	}
+	_splitActive = active;
+	update();
+}
+
+void TopBarWidget::setSplitCloseCallback(Fn<void()> callback) {
+	const auto had = (_splitCloseCallback != nullptr);
+	_splitCloseCallback = std::move(callback);
+	const auto has = (_splitCloseCallback != nullptr);
+	if (has) {
+		if (!_splitClose) {
+			_splitClose.create(this, st::topBarSplitClose);
+			_splitClose->setAccessibleName(
+				tr::lng_marsgram_split_close(tr::now));
+			_splitClose->setClickedCallback([=] {
+				InvokeQueued(this, [=] {
+					if (const auto onstack = _splitCloseCallback) {
+						onstack();
+					}
+				});
+			});
+		}
+	} else {
+		_splitClose.destroy();
+	}
+	if (had != has) {
+		updateControlsVisibility();
 	}
 }
 
@@ -473,6 +520,10 @@ void TopBarWidget::showCallMenu() {
 }
 
 void TopBarWidget::toggleInfoSection() {
+	if (_splitPane) {
+		infoClicked();
+		return;
+	}
 	const auto isThreeColumn = _controller->adaptive().isThreeColumn();
 	if (isThreeColumn
 		&& (_controller->columns().thirdSectionInfoEnabled()
@@ -546,6 +597,12 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 	if (slidingTop < 0) {
 		p.translate(0, slidingTop + st::topBarHeight);
 		paintTopBar(p);
+		p.translate(0, -(slidingTop + st::topBarHeight));
+	}
+	if (_splitActive) {
+		p.fillRect(
+			QRect(0, 0, width(), st::topBarSplitActiveLineHeight),
+			st::windowBgActive);
 	}
 }
 
@@ -1289,6 +1346,10 @@ void TopBarWidget::updateControlsGeometry() {
 	}
 
 	_rightTaken = 0;
+	if (_splitClose && !_splitClose->isHidden()) {
+		_splitClose->moveToRight(_rightTaken, otherButtonsTop);
+		_rightTaken += _splitClose->width() + st::topBarSkip;
+	}
 	if (rootChatsListBar() && _activeChat.key.folder()) {
 		const auto &toggle = st::topBarMenuToggle;
 		const auto narrowLeft = (_narrowWidth - toggle.icon.width()) / 2
@@ -1303,7 +1364,9 @@ void TopBarWidget::updateControlsGeometry() {
 		_menuToggle->moveToRight(_rightTaken, otherButtonsTop);
 	}
 	if (_menuToggle->isHidden()) {
-		_rightTaken += (_menuToggle->width() - _search->width());
+		if (!_splitClose || _splitClose->isHidden()) {
+			_rightTaken += (_menuToggle->width() - _search->width());
+		}
 	} else {
 		_rightTaken += _menuToggle->width() + st::topBarSkip;
 	}
@@ -1360,11 +1423,15 @@ void TopBarWidget::updateControlsVisibility() {
 	// MainWidget is already gone while the window clears its widgets.
 	const auto main = _controller->widget()->sessionContent();
 	const auto backVisible = !rootChatsListBar()
+		&& !_splitPane
 		&& (isOneColumn
 			|| (_activeChat.section == Section::ChatsList)
 			|| (main && !main->stackIsEmpty()));
 	_back->setVisible(backVisible && !_chooseForReportReason);
 	_cancelChoose->setVisible(_chooseForReportReason.has_value());
+	if (_splitClose) {
+		_splitClose->setVisible(!_chooseForReportReason);
+	}
 	updateInfoButtonVisibility();
 	if (_unreadBadge) {
 		_unreadBadge->setVisible(!_chooseForReportReason
@@ -1432,6 +1499,7 @@ void TopBarWidget::updateControlsVisibility() {
 			|| (rootChatsListBar() && _activeChat.key.folder())));
 	_infoToggle->setVisible(hasInfo
 		&& !isOneColumn
+		&& !_splitPane
 		&& _controller->canShowThirdSection()
 		&& !_chooseForReportReason);
 	const auto callsEnabled = [&] {
@@ -1860,7 +1928,8 @@ void TopBarWidget::updateUnreadBadge() {
 }
 
 void TopBarWidget::updateInfoToggleActive() {
-	auto infoThirdActive = _controller->adaptive().isThreeColumn()
+	auto infoThirdActive = !_splitPane
+		&& _controller->adaptive().isThreeColumn()
 		&& (_controller->columns().thirdSectionInfoEnabled()
 			|| _controller->columns().tabbedReplacedWithInfo());
 	auto iconOverride = infoThirdActive

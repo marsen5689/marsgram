@@ -56,7 +56,15 @@ protected:
 		}
 	}
 	void mouseMoveEvent(QMouseEvent *e) override {
-		if (_moving) {
+		if (_moving
+			&& !_firing
+			&& (e->source() != Qt::MouseEventSynthesizedByApplication)) {
+			_firing = true;
+			const auto guard = gsl::finally([weak = QPointer<ResizeArea>(this)] {
+				if (weak) {
+					weak->_firing = false;
+				}
+			});
 			_moveLeft.fire(e->globalPos().x() - _moveStartLeft);
 		}
 	}
@@ -72,6 +80,7 @@ private:
 	rpl::event_stream<> _moveFinished;
 	int _moveStartLeft = 0;
 	bool _moving = false;
+	bool _firing = false;
 
 };
 

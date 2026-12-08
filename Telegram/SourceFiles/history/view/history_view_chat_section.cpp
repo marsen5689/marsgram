@@ -332,6 +332,34 @@ object_ptr<Window::SectionWidget> ChatMemento::createWidget(
 	return result;
 }
 
+object_ptr<ChatWidget> ChatMemento::createSplitWidget(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller,
+		const QRect &geometry) {
+	if (!_list.aroundPosition().fullId
+		&& _replies
+		&& _replies->computeInboxReadTillFull() == MsgId(1)) {
+		_list.setAroundPosition(Data::MinMessagePosition);
+		_list.setScrollTopState(ListMemento::ScrollTopState{
+			Data::MinMessagePosition
+		});
+	} else if (!_list.aroundPosition().fullId
+		&& _id.sublist
+		&& _id.sublist->computeInboxReadTillFull() == MsgId(1)) {
+		_list.setAroundPosition(Data::MinMessagePosition);
+		_list.setScrollTopState(ListMemento::ScrollTopState{
+			Data::MinMessagePosition
+		});
+	}
+	auto result = object_ptr<ChatWidget>(
+		parent,
+		controller,
+		_id,
+		true);
+	result->setInternalState(geometry, this);
+	return result;
+}
+
 void ChatMemento::setupTopicViewer() {
 	if (_id.repliesRootId) {
 		_id.history->owner().itemIdChanged(
@@ -347,7 +375,8 @@ void ChatMemento::setupTopicViewer() {
 ChatWidget::ChatWidget(
 	QWidget *parent,
 	not_null<Window::SessionController*> controller,
-	ChatViewId id)
+	ChatViewId id,
+	bool splitPane)
 : Window::SectionWidget(parent, controller, id.history->peer)
 , WindowListDelegate(controller)
 , _history(id.history)
@@ -391,8 +420,17 @@ ChatWidget::ChatWidget(
 		.mode = ComposeControls::Mode::Normal,
 		.sendMenuDetails = [=] { return sendMenuDetails(); },
 		.regularWindow = controller,
-		.stickerOrEmojiChosen = controller->stickerOrEmojiChosen(),
+		.stickerOrEmojiChosen = splitPane
+			? rpl::producer<ChatHelpers::FileChosen>()
+			: controller->stickerOrEmojiChosen(),
 		.customPlaceholder = _botKeyboardPlaceholder.value(),
+		.features = [&] {
+			auto result = ChatHelpers::ComposeFeatures();
+			if (splitPane) {
+				result.commonTabbedPanel = false;
+			}
+			return result;
+		}(),
 		.scheduledToggleValue = _topic
 			? rpl::single(rpl::empty_value()) | rpl::then(
 				session().scheduledMessages().updates(_topic->owningHistory())
@@ -471,7 +509,8 @@ ChatWidget::ChatWidget(
 , _cornerButtons(
 		_scroll.get(),
 		controller->chatStyle(),
-		static_cast<HistoryView::CornerButtonsDelegate*>(this)) {
+		static_cast<HistoryView::CornerButtonsDelegate*>(this))
+, _splitPane(splitPane) {
 	controller->chatStyle()->paletteChanged(
 	) | rpl::on_next([=] {
 		_scroll->updateBars();
@@ -482,7 +521,9 @@ ChatWidget::ChatWidget(
 		_peer
 	) | rpl::on_next([=](std::shared_ptr<Ui::ChatTheme> &&theme) {
 		_theme = std::move(theme);
-		controller->setChatStyleTheme(_theme);
+		if (!_splitPane) {
+			controller->setChatStyleTheme(_theme);
+		}
 	}, lifetime());
 
 	setupRoot();
@@ -498,6 +539,7 @@ ChatWidget::ChatWidget(
 		}
 	}
 
+	_topBar->setSplitPane(_splitPane);
 	refreshTopBarActiveChat();
 
 	_topBar->move(0, 0);
@@ -721,7 +763,11 @@ ChatWidget::ChatWidget(
 			}
 			updatePinnedVisibility();
 			if (!_topic) {
-				controller->showBackFromStack();
+				if (_splitPane) {
+					closeCurrent();
+				} else {
+					controller->showBackFromStack();
+				}
 			}
 		}
 	}, lifetime());
@@ -1112,10 +1158,10 @@ ChatWidget::~ChatWidget() {
 	base::take(_sendAction);
 	clearSupportPreloadRequest();
 	_supportPreloadHistory = nullptr;
-	if (_repliesRootId) {
+	if (!_splitPane && _repliesRootId) {
 		controller()->sendingAnimation().clear();
 	}
-	if (_subsectionTabs && !_subsectionTabs->dying()) {
+	if (!_splitPane && _subsectionTabs && !_subsectionTabs->dying()) {
 		_subsectionTabsLifetime.destroy();
 		controller()->saveSubsectionTabs(base::take(_subsectionTabs));
 	}
@@ -1134,7 +1180,7 @@ ChatWidget::~ChatWidget() {
 	}
 	if (_topic) {
 		if (_topic->creating()) {
-			if (controller()->activeChatCurrent().topic() == _topic) {
+			if (!_splitPane && controller()->activeChatCurrent().topic() == _topic) {
 				controller()->setActiveChatEntry(Dialogs::Key());
 			}
 			_emptyPainter = nullptr;
@@ -1149,6 +1195,12 @@ ChatWidget::~ChatWidget() {
 			_history,
 			_repliesRootId);
 	}
+}
+
+void ChatWidget::setSplitState(bool active, Fn<void()> closeCallback) {
+	_splitCloseCallback = closeCallback;
+	_topBar->setSplitActive(active);
+	_topBar->setSplitCloseCallback(std::move(closeCallback));
 }
 
 void ChatWidget::orderWidgets() {
@@ -1329,6 +1381,12 @@ void ChatWidget::subscribeToTopic() {
 }
 
 void ChatWidget::closeCurrent() {
+	if (_splitPane) {
+		if (const auto onstack = _splitCloseCallback) {
+			onstack();
+		}
+		return;
+	}
 	const auto thread = controller()->windowId().chat();
 	if ((_sublist && thread == _sublist) || (_topic && thread == _topic)) {
 		Core::App().closeWindow(&controller()->window());
@@ -1340,6 +1398,10 @@ void ChatWidget::closeCurrent() {
 }
 
 void ChatWidget::topicDestroyed() {
+	if (_splitPane) {
+		closeCurrent();
+		return;
+	}
 	const auto id = controller()->windowId();
 	if (id.chat() == _topic) {
 		closeCurrent();
@@ -1366,6 +1428,10 @@ void ChatWidget::topicDestroyed() {
 }
 
 void ChatWidget::sublistDestroyed() {
+	if (_splitPane) {
+		closeCurrent();
+		return;
+	}
 	const auto window = &controller()->window();
 	const auto id = controller()->windowId();
 	if (id.chat() == _sublist || id.sublist() == _sublist) {
@@ -1991,7 +2057,11 @@ void ChatWidget::setupSwipeReplyAndBack() {
 				return result;
 			}
 			return Ui::Controls::DefaultSwipeBackHandlerFinishData([=] {
-				controller()->showBackFromStack();
+				if (_splitPane) {
+					closeCurrent();
+				} else {
+					controller()->showBackFromStack();
+				}
 			});
 		}
 		if (_inner->elementInSelectionMode(nullptr).inSelectionMode) {
@@ -3042,7 +3112,9 @@ void ChatWidget::validateSubsectionTabs() {
 	} else if (_subsectionTabs) {
 		return;
 	}
-	_subsectionTabs = controller()->restoreSubsectionTabsFor(this, thread);
+	if (!_splitPane) {
+		_subsectionTabs = controller()->restoreSubsectionTabsFor(this, thread);
+	}
 	if (!_subsectionTabs) {
 		_subsectionTabs = std::make_unique<HistoryView::SubsectionTabs>(
 			controller(),
@@ -3866,7 +3938,9 @@ void ChatWidget::refreshTopBarActiveChat() {
 	}
 	_topBar->setActiveChat(state, painter);
 	_composeControls->setCurrentDialogsEntryState(state);
-	controller()->setDialogsEntryState(state);
+	if (!_splitPane) {
+		controller()->setDialogsEntryState(state);
+	}
 }
 
 void ChatWidget::handlePeerMigration() {
@@ -3879,10 +3953,20 @@ void ChatWidget::handlePeerMigration() {
 	Assert(channel != nullptr);
 	if (_peer != channel) {
 		const auto showAtMsgId = _lastShownAt.msg;
-		controller()->showPeerHistory(
-			channel->id,
-			Window::SectionShow::Way::ClearStack,
-			(showAtMsgId > 0) ? (-showAtMsgId) : showAtMsgId);
+		const auto nextMsgId = (showAtMsgId > 0)
+			? (-showAtMsgId)
+			: showAtMsgId;
+		if (_splitPane) {
+			const auto window = controller();
+			const auto migrated = channel->owner().history(channel);
+			closeCurrent();
+			window->openInSplitPane(migrated, nextMsgId);
+		} else {
+			controller()->showPeerHistory(
+				channel->id,
+				Window::SectionShow::Way::ClearStack,
+				nextMsgId);
+		}
 		channel->session().api().chatParticipants()
 			.requestCountDelayed(channel);
 	} else {
@@ -4042,7 +4126,9 @@ void ChatWidget::showAtPosition(
 		_inner->overrideInitialScroll(nullptr);
 	}
 	_lastShownAt = position.fullId;
-	controller()->setActiveChatEntry(activeChat());
+	if (!_splitPane) {
+		controller()->setActiveChatEntry(activeChat());
+	}
 	const auto ignore = params.silentMissingMessage
 		|| (_repliesRootId
 			&& (position.fullId.msg == _repliesRootId));
@@ -4523,6 +4609,10 @@ void ChatWidget::unreadCountUpdated() {
 			: _history->chatListBadgesState().unreadCounter);
 	} else if (_sublist && _sublist->unreadMark()) {
 		crl::on_main(this, [=] {
+			if (_splitPane) {
+				closeCurrent();
+				return;
+			}
 			const auto guard = base::make_weak(this);
 			controller()->showPeerHistory(_sublist->owningHistory());
 			if (guard) {
@@ -4653,6 +4743,9 @@ void ChatWidget::resizeEvent(QResizeEvent *e) {
 }
 
 void ChatWidget::recountChatWidth() {
+	if (_splitPane) {
+		return;
+	}
 	auto layout = (width() < st::adaptiveChatWideWidth)
 		? Window::Adaptive::ChatLayout::Normal
 		: Window::Adaptive::ChatLayout::Wide;
@@ -5041,7 +5134,11 @@ void ChatWidget::listCancelRequest() {
 		cancelSuggestPost();
 		return;
 	}
-	controller()->showBackFromStack();
+	if (_splitPane) {
+		closeCurrent();
+	} else {
+		controller()->showBackFromStack();
+	}
 }
 
 void ChatWidget::listDeleteRequest() {

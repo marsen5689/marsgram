@@ -881,6 +881,16 @@ void Filler::addNewWindow(bool addSeparator) {
 					sublist));
 			}
 		}, &st::menuIconNewWindow);
+		if (controller->isPrimary()
+			&& Data::MarsgramFeatureEnabled(
+				&controller->session(),
+				Data::MarsgramFeature::MultiChat)) {
+			_addAction(tr::lng_marsgram_open_split(tr::now), [=] {
+				if (const auto sublist = weak.get()) {
+					controller->openInSplitPane(sublist);
+				}
+			}, &st::menuIconNewWindow);
+		}
 		if (addSeparator) {
 			AddSeparatorAndShiftUp(_addAction);
 		}
@@ -927,6 +937,21 @@ void Filler::addNewWindow(bool addSeparator) {
 				strong));
 		}
 	}, &st::menuIconNewWindow);
+	const auto canSplit = controller->isPrimary()
+		&& Data::MarsgramFeatureEnabled(
+			&controller->session(),
+			Data::MarsgramFeature::MultiChat)
+		&& (_topic
+			|| !peer->isForum()
+			|| peer->useSubsectionTabs()
+			|| peer->viewForumAsMessages());
+	if (canSplit) {
+		_addAction(tr::lng_marsgram_open_split(tr::now), [=] {
+			if (const auto strong = weak.get()) {
+				controller->openInSplitPane(strong);
+			}
+		}, &st::menuIconNewWindow);
+	}
 	if (addSeparator) {
 		AddSeparatorAndShiftUp(_addAction);
 	}

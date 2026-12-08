@@ -132,6 +132,9 @@ public:
 		int narrowWidth,
 		float64 narrowRatio);
 	void showPeerMenu();
+	void setSplitPane(bool splitPane);
+	void setSplitActive(bool active);
+	void setSplitCloseCallback(Fn<void()> callback);
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
@@ -257,6 +260,8 @@ private:
 	object_ptr<Ui::IconButton> _search;
 	object_ptr<Ui::IconButton> _infoToggle;
 	object_ptr<Ui::IconButton> _menuToggle;
+	object_ptr<Ui::IconButton> _splitClose = { nullptr };
+	Fn<void()> _splitCloseCallback;
 	base::unique_qptr<Ui::PopupMenu> _menu;
 	base::weak_qptr<Ui::IconButton> _menuButton;
 
@@ -272,6 +277,8 @@ private:
 	int _rightTaken = 0;
 	float64 _titleShownRatio = 1.;
 	bool _animatingMode = false;
+	bool _splitPane = false;
+	bool _splitActive = false;
 	std::unique_ptr<Ui::InfiniteRadialAnimation> _connecting;
 
 	SendActionPainter *_sendAction = nullptr;

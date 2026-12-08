@@ -48,6 +48,11 @@ class Key;
 class Widget;
 } // namespace Dialogs
 
+namespace HistoryView {
+class ChatMemento;
+class ChatWidget;
+} // namespace HistoryView
+
 namespace Media {
 namespace Player {
 class Widget;
@@ -240,6 +245,12 @@ public:
 	void dialogsCancelled();
 	void toggleFiltersMenu(bool value) const;
 
+	void openInSplitPane(
+		not_null<Data::Thread*> thread,
+		MsgId showAtMsgId = ShowAtUnreadMsgId);
+	void closeSplitPaneForThread(not_null<Data::Thread*> thread);
+	[[nodiscard]] int splitPanesCount() const;
+
 private:
 	void paintEvent(QPaintEvent *e) override;
 	void resizeEvent(QResizeEvent *e) override;
@@ -355,6 +366,34 @@ private:
 	bool isNormalColumn() const;
 	bool isThreeColumn() const;
 
+	struct SplitPane;
+	[[nodiscard]] Data::Thread *primaryThread() const;
+	[[nodiscard]] int findSplitPaneIndex(
+		not_null<Data::Thread*> thread) const;
+	[[nodiscard]] int findSplitPaneIndexByPeer(PeerId peerId) const;
+	[[nodiscard]] HistoryView::ChatWidget *findSplitPaneWidget(
+		not_null<Data::Thread*> thread) const;
+	[[nodiscard]] int splitPaneIndexForWidget(
+		not_null<QWidget*> widget) const;
+	[[nodiscard]] bool splitPaneVisible(int paneIndex) const;
+	void setFocusedSplitPane(int paneIndex);
+	void updateSplitChrome();
+	void normalizeSplitWeights();
+	void replaceSplitPane(
+		int splitIndex,
+		not_null<Data::Thread*> thread,
+		HistoryView::ChatMemento &memento,
+		const SectionShow &params);
+	void closeSplitPane(int paneIndex, bool force = false);
+	void closeSplitPaneByWidget(not_null<HistoryView::ChatWidget*> widget);
+	void closeAllSplitPanes();
+	void hideSplitPanes();
+	[[nodiscard]] int layoutSplitPanes(
+		int startX,
+		int top,
+		int totalWidth,
+		int totalHeight);
+
 	const not_null<Window::SessionController*> _controller;
 
 	std::unique_ptr<Window::SlideAnimation> _showAnimation;
@@ -375,6 +414,14 @@ private:
 	object_ptr<Ui::PlainShadow> _thirdShadow = { nullptr };
 	object_ptr<Ui::ResizeArea> _firstColumnResizeArea = { nullptr };
 	object_ptr<Ui::ResizeArea> _thirdColumnResizeArea = { nullptr };
+
+	std::vector<std::unique_ptr<SplitPane>> _splitPanes;
+	std::vector<float64> _splitWeights;
+	int _focusedSplitPane = 0;
+	int _primaryPaneLeft = 0;
+	int _primaryPaneWidth = 0;
+	bool _closingSplitPane = false;
+	bool _forcePrimaryTarget = false;
 
 	base::weak_ptr<Calls::Call> _currentCall;
 	base::weak_ptr<Calls::GroupCall> _currentGroupCall;

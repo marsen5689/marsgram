@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_forum_topic.h"
+#include "data/data_marsgram.h"
 #include "data/data_message_reactions.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -27,7 +28,10 @@ constexpr auto kMinOnlineChangeTimeout = crl::time(1000);
 constexpr auto kMaxOnlineChangeTimeout = 86400 * crl::time(1000);
 constexpr auto kSecondsInDay = 86400;
 
-int OnlinePhraseChangeInSeconds(LastseenStatus status, TimeId now) {
+int OnlinePhraseChangeInSeconds(
+		LastseenStatus status,
+		TimeId now,
+		bool exactTime = false) {
 	const auto till = status.onlineTill();
 	if (till > now) {
 		// base::unixtime::now() may wrap negative after a huge local clock
@@ -38,13 +42,15 @@ int OnlinePhraseChangeInSeconds(LastseenStatus status, TimeId now) {
 	} else if (status.isHidden()) {
 		return std::numeric_limits<int>::max();
 	}
-	const auto minutes = (now - till) / 60;
-	if (minutes < 60) {
-		return (minutes + 1) * 60 - (now - till);
-	}
-	const auto hours = (now - till) / 3600;
-	if (hours < 12) {
-		return (hours + 1) * 3600 - (now - till);
+	if (!exactTime) {
+		const auto minutes = (now - till) / 60;
+		if (minutes < 60) {
+			return (minutes + 1) * 60 - (now - till);
+		}
+		const auto hours = (now - till) / 3600;
+		if (hours < 12) {
+			return (hours + 1) * 3600 - (now - till);
+		}
 	}
 	const auto nowFull = base::unixtime::parse(now);
 	const auto tomorrow = nowFull.date().addDays(1).startOfDay();
@@ -85,6 +91,35 @@ std::optional<QString> OnlineTextCommon(LastseenStatus status, TimeId now) {
 		return tr::lng_status_recently(tr::now);
 	}
 	return std::nullopt;
+}
+
+[[nodiscard]] QString OnlineTextFullFormatted(
+		LastseenStatus status,
+		TimeId now,
+		bool withSeconds) {
+	const auto till = status.onlineTill();
+	Assert(till > 0);
+	const auto onlineFull = base::unixtime::parse(till);
+	const auto nowFull = base::unixtime::parse(now);
+	const auto locale = QLocale();
+	const auto timeFormat = withSeconds
+		? QLocale::LongFormat
+		: QLocale::ShortFormat;
+	if (onlineFull.date() == nowFull.date()) {
+		const auto onlineTime = locale.toString(onlineFull.time(), timeFormat);
+		return tr::lng_status_lastseen_today(tr::now, lt_time, onlineTime);
+	} else if (onlineFull.date().addDays(1) == nowFull.date()) {
+		const auto onlineTime = locale.toString(onlineFull.time(), timeFormat);
+		return tr::lng_status_lastseen_yesterday(tr::now, lt_time, onlineTime);
+	}
+	const auto date = locale.toString(onlineFull.date(), QLocale::ShortFormat);
+	const auto time = locale.toString(onlineFull.time(), timeFormat);
+	return tr::lng_status_lastseen_date_time(
+		tr::now,
+		lt_date,
+		date,
+		lt_time,
+		time);
 }
 
 [[nodiscard]] int UniqueReactionsLimit(not_null<Main::AppConfig*> config) {
@@ -482,7 +517,18 @@ crl::time OnlineChangeTimeout(not_null<UserData*> user, TimeId now) {
 	if (user->isServiceUser() || user->isBot()) {
 		return kMaxOnlineChangeTimeout;
 	}
-	return OnlineChangeTimeout(user->lastseen(), now);
+	const auto exactTime = MarsgramFeatureEnabled(
+		&user->session(),
+		MarsgramFeature::LastseenSeconds);
+	const auto result = OnlinePhraseChangeInSeconds(
+		user->lastseen(),
+		now,
+		exactTime);
+	Assert(result >= 0);
+	return std::clamp(
+		result * crl::time(1000),
+		kMinOnlineChangeTimeout,
+		kMaxOnlineChangeTimeout);
 }
 
 QString OnlineText(Data::LastseenStatus status, TimeId now) {
@@ -519,6 +565,14 @@ QString OnlineText(not_null<UserData*> user, TimeId now) {
 	if (const auto special = OnlineTextSpecial(user)) {
 		return *special;
 	}
+	if (MarsgramFeatureEnabled(
+			&user->session(),
+			MarsgramFeature::LastseenSeconds)) {
+		if (const auto common = OnlineTextCommon(user->lastseen(), now)) {
+			return *common;
+		}
+		return OnlineTextFullFormatted(user->lastseen(), now, true);
+	}
 	return OnlineText(user->lastseen(), now);
 }
 
@@ -528,20 +582,10 @@ QString OnlineTextFull(not_null<UserData*> user, TimeId now) {
 	} else if (const auto common = OnlineTextCommon(user->lastseen(), now)) {
 		return *common;
 	}
-	const auto till = user->lastseen().onlineTill();
-	const auto onlineFull = base::unixtime::parse(till);
-	const auto nowFull = base::unixtime::parse(now);
-	const auto locale = QLocale();
-	if (onlineFull.date() == nowFull.date()) {
-		const auto onlineTime = locale.toString(onlineFull.time(), QLocale::ShortFormat);
-		return tr::lng_status_lastseen_today(tr::now, lt_time, onlineTime);
-	} else if (onlineFull.date().addDays(1) == nowFull.date()) {
-		const auto onlineTime = locale.toString(onlineFull.time(), QLocale::ShortFormat);
-		return tr::lng_status_lastseen_yesterday(tr::now, lt_time, onlineTime);
-	}
-	const auto date = locale.toString(onlineFull.date(), QLocale::ShortFormat);
-	const auto time = locale.toString(onlineFull.time(), QLocale::ShortFormat);
-	return tr::lng_status_lastseen_date_time(tr::now, lt_date, date, lt_time, time);
+	const auto withSeconds = MarsgramFeatureEnabled(
+		&user->session(),
+		MarsgramFeature::LastseenSeconds);
+	return OnlineTextFullFormatted(user->lastseen(), now, withSeconds);
 }
 
 bool OnlineTextActive(not_null<UserData*> user, TimeId now) {

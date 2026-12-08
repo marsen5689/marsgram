@@ -37,10 +37,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document_resolver.h"
 #include "data/data_file_origin.h"
 #include "data/data_folder.h"
+#include "data/data_forum.h"
 #include "data/data_forum_topic.h"
 #include "data/data_game.h"
 #include "data/data_histories.h"
+#include "data/data_marsgram.h"
 #include "data/data_peer_values.h"
+#include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -272,6 +275,75 @@ rpl::producer<> StackItemSection::sectionRemoveRequests() const {
 	return _memento->removeRequests();
 }
 
+namespace {
+
+constexpr auto kMaxSplitPanes = 3;
+
+[[nodiscard]] std::unique_ptr<HistoryView::ChatMemento> MakeSplitMemento(
+		not_null<Data::Thread*> thread,
+		MsgId showAtMsgId,
+		MessageHighlightId highlight = {}) {
+	if (const auto topic = thread->asTopic()) {
+		auto result = std::make_unique<HistoryView::ChatMemento>(
+			HistoryView::ChatViewId{
+				.history = topic->owningHistory(),
+				.repliesRootId = topic->rootId(),
+			},
+			showAtMsgId,
+			std::move(highlight));
+		result->setFromTopic(topic);
+		return result;
+	} else if (const auto sublist = thread->asSublist()) {
+		return std::make_unique<HistoryView::ChatMemento>(
+			HistoryView::ChatViewId{
+				.history = sublist->owningHistory(),
+				.sublist = sublist,
+			},
+			showAtMsgId,
+			std::move(highlight));
+	}
+	return std::make_unique<HistoryView::ChatMemento>(
+		HistoryView::ChatViewId{
+			.history = thread->asHistory(),
+		},
+		showAtMsgId,
+		std::move(highlight));
+}
+
+[[nodiscard]] Data::Thread *SplitThreadForMemento(
+		not_null<HistoryView::ChatMemento*> memento) {
+	const auto id = memento->id();
+	if (id.sublist) {
+		return id.sublist;
+	} else if (id.repliesRootId) {
+		return id.history->peer->forumTopicFor(id.repliesRootId);
+	}
+	return id.history.get();
+}
+
+} // namespace
+
+struct MainWidget::SplitPane {
+	~SplitPane() {
+		resizeArea.destroy();
+		shadow.destroy();
+		widget.destroy();
+	}
+
+	[[nodiscard]] Window::SectionWidget *section() const {
+		return widget.data();
+	}
+
+	base::weak_ptr<Data::Thread> thread;
+	object_ptr<HistoryView::ChatWidget> widget = { nullptr };
+	object_ptr<Ui::PlainShadow> shadow = { nullptr };
+	object_ptr<Ui::ResizeArea> resizeArea = { nullptr };
+	int left = 0;
+	int width = 0;
+	bool visible = false;
+	bool resizing = false;
+};
+
 struct MainWidget::SettingBackground {
 	explicit SettingBackground(const Data::WallPaper &data);
 
@@ -446,6 +518,15 @@ MainWidget::MainWidget(
 		handleAdaptiveLayoutUpdate();
 	}, lifetime());
 
+	Data::MarsgramFeatureValue(
+		&session(),
+		Data::MarsgramFeature::MultiChat
+	) | rpl::filter([](bool enabled) {
+		return !enabled;
+	}) | rpl::on_next([=] {
+		closeAllSplitPanes();
+	}, lifetime());
+
 	if (_dialogs) {
 		_dialogs->show();
 	}
@@ -478,6 +559,9 @@ MainWidget::MainWidget(
 MainWidget::~MainWidget() {
 	// ~HistoryWidget may stop a voice, don't handle that in a dying window.
 	lifetime().destroy();
+	auto closing = std::move(_splitPanes);
+	_splitPanes.clear();
+	closing.clear();
 	_player.destroy();
 	if (_controller->activeChatCurrent()) {
 		session().api().saveCurrentDraftToCloud();
@@ -686,6 +770,9 @@ bool MainWidget::sendPaths(
 			ShowAtTheEndMsgId,
 			Window::SectionShow::Way::ClearStack);
 	}
+	if (const auto split = findSplitPaneWidget(thread)) {
+		return split->confirmSendingFiles(paths);
+	}
 	return (_controller->activeChatCurrent().thread() == thread)
 		&& (_mainSection
 			? _mainSection->confirmSendingFiles(paths)
@@ -747,6 +834,10 @@ bool MainWidget::filesOrForwardDrop(
 			thread,
 			ShowAtTheEndMsgId,
 			Window::SectionShow::Way::ClearStack);
+		if (const auto split = findSplitPaneWidget(thread)) {
+			split->confirmSendingFiles(data);
+			return true;
+		}
 		if (_controller->activeChatCurrent().thread() != thread) {
 			return false;
 		}
@@ -764,11 +855,18 @@ void MainWidget::textDrop(
 	if (text.isEmpty()) {
 		return;
 	}
+	const auto weak = base::make_weak(thread);
 	Window::DropTextToThread(
 		_controller,
 		thread,
 		text,
 		[=](const QString &text) {
+			if (const auto strong = weak.get()) {
+				if (const auto split = findSplitPaneWidget(strong)) {
+					split->insertTextAtCursor(text);
+					return;
+				}
+			}
 			(_mainSection
 				? _mainSection->insertTextAtCursor(text)
 				: _history->insertTextAtCursor(text));
@@ -776,6 +874,15 @@ void MainWidget::textDrop(
 }
 
 bool MainWidget::notify_switchInlineBotButtonReceived(const QString &query, UserData *samePeerBot, MsgId samePeerReplyTo) {
+	for (const auto &pane : _splitPanes) {
+		if (pane->visible
+			&& pane->widget->notify_switchInlineBotButtonReceived(
+				query,
+				samePeerBot,
+				samePeerReplyTo)) {
+			return true;
+		}
+	}
 	if (_mainSection
 		&& _mainSection->notify_switchInlineBotButtonReceived(
 			query,
@@ -832,6 +939,14 @@ void MainWidget::hideDragForwardInfo() {
 }
 
 void MainWidget::sendBotCommand(Bot::SendCommandRequest request) {
+	for (const auto &pane : _splitPanes) {
+		if (pane->visible) {
+			const auto type = pane->widget->sendBotCommand(request);
+			if (type != Window::SectionActionResult::Fallback) {
+				return;
+			}
+		}
+	}
 	const auto type = _mainSection
 		? _mainSection->sendBotCommand(request)
 		: Window::SectionActionResult::Fallback;
@@ -840,7 +955,10 @@ void MainWidget::sendBotCommand(Bot::SendCommandRequest request) {
 			request.peer,
 			SectionShow::Way::Forward,
 			ShowAtTheEndMsgId);
-		if (_mainSection) {
+		const auto history = session().data().history(request.peer);
+		if (const auto split = findSplitPaneWidget(history)) {
+			split->sendBotCommand(request);
+		} else if (_mainSection) {
 			_mainSection->sendBotCommand(request);
 		} else {
 			_history->sendBotCommand(request);
@@ -849,6 +967,14 @@ void MainWidget::sendBotCommand(Bot::SendCommandRequest request) {
 }
 
 void MainWidget::hideSingleUseKeyboard(FullMsgId replyToId) {
+	for (const auto &pane : _splitPanes) {
+		if (pane->visible) {
+			const auto type = pane->widget->hideSingleUseKeyboard(replyToId);
+			if (type != Window::SectionActionResult::Fallback) {
+				return;
+			}
+		}
+	}
 	const auto type = _mainSection
 		? _mainSection->hideSingleUseKeyboard(replyToId)
 		: Window::SectionActionResult::Fallback;
@@ -1218,12 +1344,19 @@ void MainWidget::exportTopBarHeightUpdated() {
 }
 
 SendMenu::Details MainWidget::sendMenuDetails() const {
+	if (_focusedSplitPane > 0 && splitPaneVisible(_focusedSplitPane)) {
+		return _splitPanes[_focusedSplitPane - 1]->section()->sendMenuDetails();
+	}
 	return _mainSection
 		? _mainSection->sendMenuDetails()
 		: _history->sendMenuDetails();
 }
 
 bool MainWidget::processChosenSticker(ChatHelpers::FileChosen &&chosen) {
+	if (_focusedSplitPane > 0 && splitPaneVisible(_focusedSplitPane)) {
+		return _splitPanes[_focusedSplitPane - 1]->section()
+			->processChosenSticker(std::move(chosen));
+	}
 	return _mainSection
 		? _mainSection->processChosenSticker(std::move(chosen))
 		: _history->processChosenSticker(std::move(chosen));
@@ -1234,7 +1367,11 @@ void MainWidget::dialogsCancelled() {
 		_hider->startHide();
 		clearHider(_hider);
 	}
-	_history->activate();
+	if (_focusedSplitPane > 0 && splitPaneVisible(_focusedSplitPane)) {
+		_splitPanes[_focusedSplitPane - 1]->widget->setInnerFocus();
+	} else {
+		_history->activate();
+	}
 }
 
 void MainWidget::toggleFiltersMenu(bool value) const {
@@ -1364,6 +1501,10 @@ void MainWidget::setInnerFocus() {
 		&& !_dialogs->isHidden()
 		&& _dialogs->searchHasFocus()) {
 		setTo(_dialogs);
+	} else if (!_hider
+		&& _focusedSplitPane > 0
+		&& splitPaneVisible(_focusedSplitPane)) {
+		setTo(_splitPanes[_focusedSplitPane - 1]->widget);
 	} else if (_hider || !_history->peer()) {
 		if (!_hider && _mainSection) {
 			setTo(_mainSection);
@@ -1505,17 +1646,102 @@ void MainWidget::showHistory(
 			session().data().peer(peerId));
 	}
 	if ((IsServerMsgId(showAtMsgId) || Data::IsScheduledMsgId(showAtMsgId))
-		&& !params.fromNews
-		&& _mainSection
-		&& _mainSection->showMessage(peerId, params, showAtMsgId)) {
-		session().data().hideShownSpoilers();
-		if (params.activation != anim::activation::background) {
-			_controller->window().activate();
-			_controller->window().hideSettingsAndLayer();
+		&& !params.fromNews) {
+		for (auto i = 0; i != int(_splitPanes.size()); ++i) {
+			if (_splitPanes[i]->visible
+				&& _splitPanes[i]->widget->showMessage(
+					peerId,
+					params,
+					showAtMsgId)) {
+				session().data().hideShownSpoilers();
+				setFocusedSplitPane(i + 1);
+				if (params.activation != anim::activation::background) {
+					_controller->window().activate();
+					_controller->window().hideSettingsAndLayer();
+					_splitPanes[i]->widget->setInnerFocus();
+				}
+				return;
+			}
 		}
+		if (_mainSection
+			&& _mainSection->showMessage(peerId, params, showAtMsgId)) {
+			session().data().hideShownSpoilers();
+			setFocusedSplitPane(0);
+			if (params.activation != anim::activation::background) {
+				_controller->window().activate();
+				_controller->window().hideSettingsAndLayer();
+				if (!_splitPanes.empty()) {
+					_mainSection->setInnerFocus();
+				}
+			}
+			return;
+		}
+	}
+	if (showHistoryInDifferentWindow(peerId, params, showAtMsgId)) {
 		return;
-	} else if (showHistoryInDifferentWindow(peerId, params, showAtMsgId)) {
-		return;
+	}
+
+	if (!peerId) {
+		if (!_forcePrimaryTarget
+			&& !_closingSplitPane
+			&& !isOneColumn()
+			&& !_splitPanes.empty()) {
+			closeSplitPane(0);
+			return;
+		}
+	} else if (!_forcePrimaryTarget && !_splitPanes.empty()) {
+		const auto splitIndex = findSplitPaneIndexByPeer(peerId);
+		if (splitIndex >= 0 && _splitPanes[splitIndex]->visible) {
+			const auto history = session().data().history(peerId);
+			const auto memento = MakeSplitMemento(
+				history,
+				showAtMsgId,
+				params.highlight);
+			_splitPanes[splitIndex]->widget->showInternal(
+				memento.get(),
+				params);
+			setFocusedSplitPane(splitIndex + 1);
+			if (params.activation != anim::activation::background) {
+				Core::App().hideMediaView();
+				_controller->window().activate();
+				_controller->window().hideSettingsAndLayer();
+				_splitPanes[splitIndex]->widget->setInnerFocus();
+			}
+			return;
+		}
+		const auto primary = primaryThread();
+		if (primary && primary->asHistory() && primary->peer()->id == peerId) {
+			setFocusedSplitPane(0);
+		} else if (_focusedSplitPane > 0
+			&& splitPaneVisible(_focusedSplitPane)
+			&& !params.fromNews) {
+			const auto targetIndex = _focusedSplitPane - 1;
+			if ((params.activation != anim::activation::background)
+				&& !Core::App().passcodeLocked()
+				&& _splitPanes[targetIndex]->widget->preventsClose(
+					crl::guard(this, [=] {
+						showHistory(peerId, params, showAtMsgId);
+					}))) {
+				return;
+			}
+			const auto history = session().data().history(peerId);
+			const auto memento = MakeSplitMemento(
+				history,
+				showAtMsgId,
+				params.highlight);
+			memento->setSilentMissingMessage(params.silentMissingMessage);
+			replaceSplitPane(targetIndex, history, *memento, params);
+			if (params.activation != anim::activation::background) {
+				Core::App().hideMediaView();
+				_controller->window().activate();
+				_controller->window().hideSettingsAndLayer();
+				_splitPanes[targetIndex]->widget->setInnerFocus();
+			}
+			if (_dialogs) {
+				_dialogs->pushRecentPeer(history->peer);
+			}
+			return;
+		}
 	}
 
 	if (peerId && params.activation != anim::activation::background) {
@@ -1788,9 +2014,14 @@ void MainWidget::showHistory(
 	floatPlayerCheckVisibility();
 
 	controller()->dropSubsectionTabs();
+	updateSplitChrome();
 }
 
 bool MainWidget::handleDrawToReplyRequest(Data::DrawToReplyRequest request) {
+	if (_focusedSplitPane > 0 && splitPaneVisible(_focusedSplitPane)) {
+		return _splitPanes[_focusedSplitPane - 1]->widget
+			->handleDrawToReplyRequest(std::move(request));
+	}
 	if (_mainSection) {
 		using namespace HistoryView;
 		if (const auto с = dynamic_cast<ChatWidget*>(_mainSection.data())) {
@@ -1807,12 +2038,32 @@ void MainWidget::showMessage(
 	const auto peerId = item->history()->peer->id;
 	const auto itemId = item->id;
 	if (!v::is_null(params.origin)) {
+		for (auto i = 0; i != int(_splitPanes.size()); ++i) {
+			if (_splitPanes[i]->visible
+				&& _splitPanes[i]->widget->showMessage(
+					peerId,
+					params,
+					itemId)) {
+				if (EntersOnItsOwn(peerId, params)) {
+					session().api().newsVisit().channelEntered(
+						item->history()->peer);
+				}
+				setFocusedSplitPane(i + 1);
+				if (params.activation != anim::activation::background) {
+					_controller->window().activate();
+					_controller->window().hideSettingsAndLayer();
+					_splitPanes[i]->widget->setInnerFocus();
+				}
+				return;
+			}
+		}
 		if (_mainSection) {
 			if (_mainSection->showMessage(peerId, params, itemId)) {
 				if (EntersOnItsOwn(peerId, params)) {
 					session().api().newsVisit().channelEntered(
 						item->history()->peer);
 				}
+				setFocusedSplitPane(0);
 				if (params.activation != anim::activation::background) {
 					_controller->window().activate();
 					_controller->window().hideSettingsAndLayer();
@@ -1822,6 +2073,7 @@ void MainWidget::showMessage(
 		} else if (_history->peer() == item->history()->peer) {
 			// showHistory may be redirected to different window,
 			// so we don't call activate() on current controller's window.
+			setFocusedSplitPane(0);
 			showHistory(peerId, params, itemId);
 			return;
 		}
@@ -2007,11 +2259,67 @@ bool MainWidget::saveSectionInStack(
 void MainWidget::showSection(
 		std::shared_ptr<Window::SectionMemento> memento,
 		const SectionShow &params) {
+	if (!_forcePrimaryTarget && !params.thirdColumn && !_splitPanes.empty()) {
+		if (const auto chatMemento = dynamic_cast<HistoryView::ChatMemento*>(
+				memento.get())) {
+			for (auto i = 0; i != int(_splitPanes.size()); ++i) {
+				if (_splitPanes[i]->visible
+					&& _splitPanes[i]->widget->showInternal(
+						memento.get(),
+						params)) {
+					setFocusedSplitPane(i + 1);
+					if (params.activation != anim::activation::background) {
+						_controller->window().hideSettingsAndLayer();
+						_splitPanes[i]->widget->setInnerFocus();
+					}
+					return;
+				}
+			}
+			if (const auto chatThread = SplitThreadForMemento(chatMemento)) {
+				if (primaryThread() == chatThread) {
+					setFocusedSplitPane(0);
+				} else if (_focusedSplitPane > 0
+					&& splitPaneVisible(_focusedSplitPane)
+					&& (params.way == SectionShow::Way::ClearStack)
+					&& !params.fromNews) {
+					const auto targetIndex = _focusedSplitPane - 1;
+					const auto weakThread = base::make_weak(chatThread);
+					if ((params.activation != anim::activation::background)
+						&& !Core::App().passcodeLocked()
+						&& _splitPanes[targetIndex]->widget->preventsClose(
+							crl::guard(this, [=] {
+								if (weakThread) {
+									showSection(memento, params);
+								}
+							}))) {
+						return;
+					}
+					replaceSplitPane(
+						targetIndex,
+						chatThread,
+						*chatMemento,
+						params);
+					if (params.activation != anim::activation::background) {
+						_controller->window().hideSettingsAndLayer();
+						_splitPanes[targetIndex]->widget->setInnerFocus();
+					}
+					if (_dialogs) {
+						_dialogs->pushRecentPeer(chatThread->peer());
+					}
+					return;
+				}
+			}
+		}
+	}
 	if (_mainSection && _mainSection->showInternal(
 			memento.get(),
 			params)) {
+		setFocusedSplitPane(0);
 		if (params.activation != anim::activation::background) {
 			_controller->window().hideSettingsAndLayer();
+			if (!_splitPanes.empty()) {
+				_mainSection->setInnerFocus();
+			}
 		}
 		if (const auto entry = _mainSection->activeChat(); entry.key) {
 			_controller->setActiveChatEntry(entry);
@@ -2282,6 +2590,7 @@ void MainWidget::showNewSection(
 
 	floatPlayerCheckVisibility();
 	orderWidgets();
+	updateSplitChrome();
 }
 
 bool MainWidget::animatesNewSection(
@@ -2520,6 +2829,10 @@ bool MainWidget::showBackFromStack(const SectionShow &params) {
 	}
 
 	if (_stack.empty()) {
+		if (!_splitPanes.empty() && !isOneColumn()) {
+			closeSplitPane(0);
+			return true;
+		}
 		if (_dialogs) {
 			_controller->clearSectionStack(params);
 		}
@@ -2541,6 +2854,10 @@ bool MainWidget::showBackFromStack(const SectionShow &params) {
 		ClearBotStartToken(currentHistoryPeer);
 	}
 	_thirdSectionFromStack = item->takeThirdSectionMemento();
+	const auto wasForcePrimary = std::exchange(_forcePrimaryTarget, true);
+	const auto guardPrimary = gsl::finally([&] {
+		_forcePrimaryTarget = wasForcePrimary;
+	});
 	if (item->type() == HistoryStackItem) {
 		auto historyItem = static_cast<StackItemHistory*>(item.get());
 		_controller->showPeerHistory(
@@ -2586,6 +2903,14 @@ void MainWidget::orderWidgets() {
 	}
 	if (_thirdShadow) {
 		_thirdShadow->raise();
+	}
+	for (const auto &pane : _splitPanes) {
+		if (pane->shadow) {
+			pane->shadow->raise();
+		}
+		if (pane->resizeArea) {
+			pane->resizeArea->raise();
+		}
 	}
 	if (_firstColumnResizeArea) {
 		_firstColumnResizeArea->raise();
@@ -2676,6 +3001,11 @@ void MainWidget::checkActivation() {
 	if (_mainSection) {
 		_mainSection->checkActivation();
 	}
+	for (const auto &pane : _splitPanes) {
+		if (pane->visible) {
+			pane->section()->checkActivation();
+		}
+	}
 	if (_firstSection) {
 		_firstSection->checkActivation();
 	}
@@ -2735,6 +3065,7 @@ void MainWidget::hideAll() {
 	if (_mainSection) {
 		_mainSection->hide();
 	}
+	hideSplitPanes();
 	if (_thirdSection) {
 		_thirdSection->hide();
 	}
@@ -2918,6 +3249,8 @@ void MainWidget::updateControlsGeometry() {
 		_history->setGeometryWithTopMoved(
 			mainSectionGeometry,
 			_contentScrollAddToY);
+		hideSplitPanes();
+		updateSplitChrome();
 		if (_hider) _hider->setGeometry(0, 0, dialogsWidth, height());
 	} else {
 		auto thirdSectionWidth = _thirdSection ? _thirdColumnWidth : 0;
@@ -2971,10 +3304,15 @@ void MainWidget::updateControlsGeometry() {
 				dialogsWidth,
 				_callTopBarHeight + _exportTopBarHeight);
 		}
-		_history->setGeometryWithTopMoved(QRect(
+		const auto primaryWidth = layoutSplitPanes(
 			dialogsWidth,
 			mainSectionTop,
 			mainSectionWidth,
+			height() - mainSectionTop);
+		_history->setGeometryWithTopMoved(QRect(
+			dialogsWidth,
+			mainSectionTop,
+			primaryWidth,
 			height() - mainSectionTop
 		), _contentScrollAddToY);
 		if (_hider) {
@@ -3284,6 +3622,12 @@ bool MainWidget::eventFilter(QObject *o, QEvent *e) {
 		? static_cast<QWidget*>(o)
 		: nullptr;
 	if (e->type() == QEvent::FocusIn) {
+		if (widget && (widget->window() == window()) && !_splitPanes.empty()) {
+			const auto paneIndex = splitPaneIndexForWidget(widget);
+			if (paneIndex >= 0 && paneIndex != _focusedSplitPane) {
+				setFocusedSplitPane(paneIndex);
+			}
+		}
 		if (widget && relevantForDialogsFocus(widget)) {
 			_dialogs->updateHasFocus(widget);
 		} else if (widget == window()) {
@@ -3293,17 +3637,29 @@ bool MainWidget::eventFilter(QObject *o, QEvent *e) {
 		}
 	} else if (e->type() == QEvent::MouseButtonPress) {
 		if (widget && (widget->window() == window())) {
+			if (!_splitPanes.empty()) {
+				const auto paneIndex = splitPaneIndexForWidget(widget);
+				if (paneIndex >= 0 && paneIndex != _focusedSplitPane) {
+					setFocusedSplitPane(paneIndex);
+				}
+			}
 			const auto event = static_cast<QMouseEvent*>(e);
 			if (event->button() == Qt::BackButton) {
 				const auto fromFirstSection = _firstSection
 					&& (widget == _firstSection.data()
 						|| _firstSection->isAncestorOf(widget));
+				const auto backSplitPane = !_splitPanes.empty()
+					? splitPaneIndexForWidget(widget)
+					: -1;
 				if (!Core::App().hideMediaView()
 					&& !_controller->window().closeLayerByBackButton()) {
 					if (fromFirstSection) {
 						if (!_firstSection->showBackInternal()) {
 							closeFirstSection(anim::type::normal);
 						}
+					} else if (backSplitPane > 0
+						&& splitPaneVisible(backSplitPane)) {
+						closeSplitPane(backSplitPane);
 					} else if (!_dialogs
 						|| _dialogs->isHidden()
 						|| !_dialogs->cancelSearchByMouseBack()) {
@@ -3363,8 +3719,11 @@ void MainWidget::handleHistoryBack() {
 	} else if (!openedFolder
 		|| (rootFolder == openedFolder)
 		|| (!_dialogs || _dialogs->isHidden())) {
+		const auto promotedSplit = _stack.empty()
+			&& !_splitPanes.empty()
+			&& !isOneColumn();
 		_controller->showBackFromStack();
-		if (_dialogs) {
+		if (_dialogs && !promotedSplit) {
 			_dialogs->setInnerFocus();
 		}
 	} else {
@@ -3439,9 +3798,16 @@ int MainWidget::backgroundFromY() const {
 }
 
 bool MainWidget::contentOverlapped(const QRect &globalRect) {
-	return _history->contentOverlapped(globalRect)
-		|| (_mainSection && _mainSection->contentOverlapped(globalRect))
-		/*|| _playerPlaylist->overlaps(globalRect)*/;
+	if (_history->contentOverlapped(globalRect)
+		|| (_mainSection && _mainSection->contentOverlapped(globalRect))) {
+		return true;
+	}
+	for (const auto &pane : _splitPanes) {
+		if (pane->visible && pane->section()->contentOverlapped(globalRect)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void MainWidget::activate() {
@@ -3450,6 +3816,11 @@ void MainWidget::activate() {
 	}
 	if (_firstSection && Ui::InFocusChain(_firstSection.data())) {
 		_firstSection->setInnerFocus();
+	} else if (!_hider
+		&& !_controller->isLayerShown()
+		&& _focusedSplitPane > 0
+		&& splitPaneVisible(_focusedSplitPane)) {
+		_splitPanes[_focusedSplitPane - 1]->widget->setInnerFocus();
 	} else if (_mainSection) {
 		_mainSection->setInnerFocus();
 	} else if (_hider) {
@@ -3491,4 +3862,673 @@ bool MainWidget::isNormalColumn() const {
 
 bool MainWidget::isThreeColumn() const {
 	return _controller->adaptive().isThreeColumn();
+}
+
+int MainWidget::splitPanesCount() const {
+	return int(_splitPanes.size());
+}
+
+Data::Thread *MainWidget::primaryThread() const {
+	if (_mainSection) {
+		return _mainSection->activeChat().key.thread();
+	}
+	return _history->peer() ? _history->history() : nullptr;
+}
+
+int MainWidget::findSplitPaneIndex(not_null<Data::Thread*> thread) const {
+	for (auto i = 0; i != int(_splitPanes.size()); ++i) {
+		if (_splitPanes[i]->thread.get() == thread.get()) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+int MainWidget::findSplitPaneIndexByPeer(PeerId peerId) const {
+	for (auto i = 0; i != int(_splitPanes.size()); ++i) {
+		if (const auto widget = _splitPanes[i]->widget.data()) {
+			const auto id = widget->id();
+			if (!id.repliesRootId
+				&& !id.sublist
+				&& (id.history->peer->id == peerId)) {
+				return i;
+			}
+		}
+	}
+	return -1;
+}
+
+HistoryView::ChatWidget *MainWidget::findSplitPaneWidget(
+		not_null<Data::Thread*> thread) const {
+	const auto index = findSplitPaneIndex(thread);
+	return (index >= 0 && _splitPanes[index]->visible)
+		? _splitPanes[index]->widget.data()
+		: nullptr;
+}
+
+int MainWidget::splitPaneIndexForWidget(not_null<QWidget*> widget) const {
+	for (auto i = 0; i != int(_splitPanes.size()); ++i) {
+		if (const auto pane = _splitPanes[i]->widget.data()) {
+			if (widget == pane || pane->isAncestorOf(widget)) {
+				return i + 1;
+			}
+		}
+	}
+	if (_mainSection
+		&& (widget == _mainSection.data()
+			|| _mainSection->isAncestorOf(widget))) {
+		return 0;
+	}
+	if (_history
+		&& !_history->isHidden()
+		&& (widget == _history.get()
+			|| _history->isAncestorOf(widget))) {
+		return 0;
+	}
+	return -1;
+}
+
+bool MainWidget::splitPaneVisible(int paneIndex) const {
+	return (paneIndex > 0)
+		&& (paneIndex <= int(_splitPanes.size()))
+		&& _splitPanes[paneIndex - 1]->visible;
+}
+
+void MainWidget::setFocusedSplitPane(int paneIndex) {
+	const auto clamped = (paneIndex > 0 && splitPaneVisible(paneIndex))
+		? paneIndex
+		: 0;
+	if (_focusedSplitPane != clamped) {
+		_focusedSplitPane = clamped;
+		updateSplitChrome();
+	}
+}
+
+void MainWidget::updateSplitChrome() {
+	auto visibleExtra = 0;
+	for (const auto &pane : _splitPanes) {
+		if (pane->visible) {
+			++visibleExtra;
+		}
+	}
+	const auto splitVisible = (visibleExtra > 0);
+	const auto primaryActive = splitVisible && (_focusedSplitPane == 0);
+	auto primaryClose = splitVisible
+		? Fn<void()>([=] { closeSplitPane(0); })
+		: Fn<void()>();
+	_history->setSplitState(primaryActive, primaryClose);
+	if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(
+			_mainSection.data())) {
+		chat->setSplitState(primaryActive, primaryClose);
+	}
+	for (auto i = 0; i != int(_splitPanes.size()); ++i) {
+		const auto pane = _splitPanes[i].get();
+		if (const auto widget = pane->widget.data()) {
+			const auto active = pane->visible
+				&& (_focusedSplitPane == (i + 1));
+			widget->setSplitState(
+				active,
+				[this, widget] { closeSplitPaneByWidget(widget); });
+		}
+	}
+}
+
+void MainWidget::normalizeSplitWeights() {
+	if (_splitPanes.empty()) {
+		_splitWeights.clear();
+		return;
+	}
+	const auto count = int(_splitPanes.size()) + 1;
+	if (int(_splitWeights.size()) != count) {
+		_splitWeights.assign(count, 1.0 / count);
+		return;
+	}
+	auto sum = 0.0;
+	for (const auto weight : _splitWeights) {
+		if (weight > 0.0) {
+			sum += weight;
+		}
+	}
+	if (sum <= 0.0) {
+		_splitWeights.assign(count, 1.0 / count);
+		return;
+	}
+	for (auto &weight : _splitWeights) {
+		weight = (weight > 0.0 ? weight : (sum / count)) / sum;
+	}
+}
+
+void MainWidget::hideSplitPanes() {
+	for (const auto &pane : _splitPanes) {
+		pane->visible = false;
+		if (pane->widget) {
+			pane->widget->hide();
+		}
+		if (pane->shadow) {
+			pane->shadow->hide();
+		}
+		if (pane->resizeArea) {
+			pane->resizeArea->hide();
+		}
+	}
+}
+
+int MainWidget::layoutSplitPanes(
+		int startX,
+		int top,
+		int totalWidth,
+		int totalHeight) {
+	if (_splitPanes.empty() || !isMainSectionShown()) {
+		hideSplitPanes();
+		_primaryPaneLeft = startX;
+		_primaryPaneWidth = totalWidth;
+		updateSplitChrome();
+		return totalWidth;
+	}
+	const auto minWidth = st::columnMinimalWidthSplit;
+	const auto maxFit = std::max(1, totalWidth / minWidth);
+	const auto visiblePanes = std::min(int(_splitPanes.size()) + 1, maxFit);
+	if (visiblePanes <= 1) {
+		hideSplitPanes();
+		_primaryPaneLeft = startX;
+		_primaryPaneWidth = totalWidth;
+		_focusedSplitPane = 0;
+		updateSplitChrome();
+		return totalWidth;
+	}
+
+	normalizeSplitWeights();
+	if (_focusedSplitPane >= visiblePanes) {
+		_focusedSplitPane = visiblePanes - 1;
+	}
+	for (auto i = visiblePanes - 1; i < int(_splitPanes.size()); ++i) {
+		const auto pane = _splitPanes[i].get();
+		pane->visible = false;
+		if (pane->widget) {
+			pane->widget->hide();
+		}
+		if (pane->shadow) {
+			pane->shadow->hide();
+		}
+		if (pane->resizeArea) {
+			pane->resizeArea->hide();
+		}
+	}
+
+	auto weightSum = 0.0;
+	for (auto i = 0; i != visiblePanes; ++i) {
+		weightSum += _splitWeights[i];
+	}
+	if (weightSum <= 0.0) {
+		weightSum = 1.0;
+	}
+	auto widths = std::vector<int>(visiblePanes, minWidth);
+	auto sum = 0;
+	for (auto i = 0; i != visiblePanes; ++i) {
+		const auto target = int(base::SafeRound(
+			totalWidth * (_splitWeights[i] / weightSum)));
+		widths[i] = std::max(minWidth, target);
+		sum += widths[i];
+	}
+	while (sum > totalWidth) {
+		auto changed = false;
+		for (auto i = visiblePanes - 1; i >= 0 && sum > totalWidth; --i) {
+			if (widths[i] > minWidth) {
+				const auto take = std::min(
+					widths[i] - minWidth,
+					sum - totalWidth);
+				widths[i] -= take;
+				sum -= take;
+				changed = true;
+			}
+		}
+		if (!changed) {
+			break;
+		}
+	}
+	if (sum < totalWidth) {
+		widths.back() += (totalWidth - sum);
+	}
+
+	_primaryPaneLeft = startX;
+	_primaryPaneWidth = widths[0];
+	auto x = startX + widths[0];
+	auto needOrder = false;
+	for (auto i = 0; i != visiblePanes - 1; ++i) {
+		const auto pane = _splitPanes[i].get();
+		const auto paneWidth = widths[i + 1];
+		pane->left = x;
+		pane->width = paneWidth;
+		pane->visible = true;
+		pane->widget->setGeometryWithTopMoved(
+			QRect(x, top, paneWidth, totalHeight),
+			_contentScrollAddToY);
+		if (pane->widget->isHidden()) {
+			pane->widget->show();
+			needOrder = true;
+		}
+		if (!pane->shadow) {
+			pane->shadow.create(this);
+			needOrder = true;
+		}
+		pane->shadow->setGeometryToLeft(
+			x,
+			top,
+			st::lineWidth,
+			totalHeight);
+		pane->shadow->show();
+		if (!pane->resizeArea) {
+			auto moveLeft = [this, pane](int globalLeft) {
+				if (pane->resizing) {
+					return;
+				}
+				auto splitIdx = -1;
+				for (auto j = 0; j != int(_splitPanes.size()); ++j) {
+					if (_splitPanes[j].get() == pane) {
+						splitIdx = j;
+						break;
+					}
+				}
+				if (splitIdx < 0 || !pane->visible) {
+					return;
+				}
+				const auto leftPaneIdx = splitIdx;
+				const auto rightPaneIdx = splitIdx + 1;
+				if (rightPaneIdx >= int(_splitWeights.size())) {
+					return;
+				}
+				const auto localLeft = globalLeft
+					- mapToGlobal(QPoint(0, 0)).x();
+				const auto leftEdge = (splitIdx == 0)
+					? _primaryPaneLeft
+					: _splitPanes[splitIdx - 1]->left;
+				const auto oldLeftWidth = (splitIdx == 0)
+					? _primaryPaneWidth
+					: _splitPanes[splitIdx - 1]->width;
+				const auto pairWidth = oldLeftWidth + pane->width;
+				const auto minW = st::columnMinimalWidthSplit;
+				if (pairWidth < 2 * minW) {
+					return;
+				}
+				const auto newLeftWidth = std::clamp(
+					localLeft - leftEdge,
+					minW,
+					pairWidth - minW);
+				if (newLeftWidth == oldLeftWidth) {
+					return;
+				}
+				pane->resizing = true;
+				const auto guard = gsl::finally([
+					weak = QPointer<QWidget>(pane->resizeArea.data()),
+					pane
+				] {
+					if (weak) {
+						pane->resizing = false;
+					}
+				});
+				const auto pairWeight = _splitWeights[leftPaneIdx]
+					+ _splitWeights[rightPaneIdx];
+				const auto ratio = float64(newLeftWidth) / float64(pairWidth);
+				_splitWeights[leftPaneIdx] = pairWeight * ratio;
+				_splitWeights[rightPaneIdx] = pairWeight * (1.0 - ratio);
+				updateControlsGeometry();
+			};
+			createResizeArea(pane->resizeArea, std::move(moveLeft), [] {});
+			needOrder = false; // createResizeArea already calls orderWidgets().
+		}
+		pane->resizeArea->setGeometryToLeft(
+			x,
+			top,
+			st::historyResizeWidth,
+			totalHeight);
+		pane->resizeArea->show();
+		x += paneWidth;
+	}
+	if (needOrder) {
+		orderWidgets();
+	}
+	updateSplitChrome();
+	return widths[0];
+}
+
+void MainWidget::replaceSplitPane(
+		int splitIndex,
+		not_null<Data::Thread*> thread,
+		HistoryView::ChatMemento &memento,
+		const SectionShow &params) {
+	Expects(splitIndex >= 0 && splitIndex < int(_splitPanes.size()));
+
+	const auto pane = _splitPanes[splitIndex].get();
+	if (pane->widget && Ui::InFocusChain(pane->widget.data())) {
+		setFocus();
+	}
+	const auto geometry = pane->widget
+		? pane->widget->geometry()
+		: QRect(
+			pane->left,
+			getMainSectionTop(),
+			std::max(pane->width, st::columnMinimalWidthSplit),
+			std::max(height() - getMainSectionTop(), 0));
+	pane->widget.destroy();
+	pane->thread = thread;
+	pane->widget = memento.createSplitWidget(this, _controller, geometry);
+	pane->widget->showFast();
+	pane->visible = true;
+	if (params.activation != anim::activation::background) {
+		_focusedSplitPane = splitIndex + 1;
+	}
+	updateControlsGeometry();
+	orderWidgets();
+}
+
+void MainWidget::openInSplitPane(
+		not_null<Data::Thread*> thread,
+		MsgId showAtMsgId) {
+	if (_controller->window().locked()) {
+		_controller->window().activate();
+		return;
+	}
+	if (!isPrimary()
+		|| !Data::MarsgramFeatureEnabled(
+			&session(),
+			Data::MarsgramFeature::MultiChat)) {
+		_controller->showThread(
+			thread,
+			showAtMsgId,
+			SectionShow::Way::ClearStack);
+		return;
+	}
+	if (const auto history = thread->asHistory()) {
+		if (const auto migrated = history->peer->migrateTo()) {
+			thread = migrated->owner().history(migrated);
+			if (showAtMsgId > 0) {
+				showAtMsgId = -showAtMsgId;
+			}
+		}
+	}
+	const auto peer = thread->peer();
+	const auto unavailable = peer->computeUnavailableReason();
+	if (!unavailable.isEmpty()) {
+		_controller->show(Ui::MakeInformBox(unavailable));
+		_controller->window().activate();
+		return;
+	}
+	if (thread->asHistory()
+		&& peer->isForum()
+		&& !peer->useSubsectionTabs()
+		&& !peer->viewForumAsMessages()) {
+		_controller->showForum(peer->forum());
+		return;
+	}
+	if (!isMainSectionShown()) {
+		const auto wasForcePrimary = std::exchange(_forcePrimaryTarget, true);
+		const auto guard = gsl::finally([&] {
+			_forcePrimaryTarget = wasForcePrimary;
+		});
+		_controller->showThread(
+			thread,
+			showAtMsgId,
+			SectionShow::Way::ClearStack);
+		return;
+	}
+	if (primaryThread() == thread.get()) {
+		setFocusedSplitPane(0);
+		if (IsServerMsgId(showAtMsgId)) {
+			const auto wasForcePrimary = std::exchange(
+				_forcePrimaryTarget,
+				true);
+			const auto guard = gsl::finally([&] {
+				_forcePrimaryTarget = wasForcePrimary;
+			});
+			_controller->showThread(
+				thread,
+				showAtMsgId,
+				SectionShow::Way::ClearStack);
+		} else {
+			Core::App().hideMediaView();
+			_controller->window().activate();
+			_controller->window().hideSettingsAndLayer();
+			setInnerFocus();
+		}
+		return;
+	}
+	const auto existingIndex = findSplitPaneIndex(thread);
+	if (existingIndex >= 0 && _splitPanes[existingIndex]->visible) {
+		if (IsServerMsgId(showAtMsgId)) {
+			const auto memento = MakeSplitMemento(thread, showAtMsgId);
+			_splitPanes[existingIndex]->widget->showInternal(
+				memento.get(),
+				SectionShow());
+		}
+		setFocusedSplitPane(existingIndex + 1);
+		Core::App().hideMediaView();
+		_controller->window().activate();
+		_controller->window().hideSettingsAndLayer();
+		_splitPanes[existingIndex]->widget->setInnerFocus();
+		return;
+	}
+
+	const auto dialogsWidth = _dialogs
+		? std::min(
+			int(base::SafeRound(_a_dialogsWidth.value(_dialogsWidth))),
+			width() - st::columnMinimalWidthMain)
+		: 0;
+	const auto availableChatsWidth = isOneColumn()
+		? 0
+		: (width() - dialogsWidth);
+	const auto maxFit = std::max(
+		1,
+		availableChatsWidth / st::columnMinimalWidthSplit);
+	const auto maxPanes = std::min(kMaxSplitPanes, maxFit);
+	if (maxPanes < 2 || existingIndex >= 0) {
+		_controller->showToast(tr::lng_marsgram_split_too_narrow(tr::now));
+		return;
+	}
+
+	if (int(_splitPanes.size()) + 1 >= kMaxSplitPanes) {
+		const auto targetIndex = std::min(
+			int(_splitPanes.size()),
+			maxPanes - 1) - 1;
+		if (!Core::App().passcodeLocked()
+			&& _splitPanes[targetIndex]->widget->preventsClose(
+				crl::guard(this, [=, weak = base::make_weak(thread)] {
+					if (const auto strong = weak.get()) {
+						openInSplitPane(strong, showAtMsgId);
+					}
+				}))) {
+			return;
+		}
+		const auto memento = MakeSplitMemento(thread, showAtMsgId);
+		replaceSplitPane(targetIndex, thread, *memento, SectionShow());
+		Core::App().hideMediaView();
+		_controller->window().activate();
+		_controller->window().hideSettingsAndLayer();
+		_splitPanes[targetIndex]->widget->setInnerFocus();
+		if (_dialogs) {
+			_dialogs->pushRecentPeer(peer);
+		}
+		return;
+	}
+
+	if (int(_splitPanes.size()) + 2 > maxPanes) {
+		_controller->showToast(tr::lng_marsgram_split_too_narrow(tr::now));
+		return;
+	}
+
+	const auto memento = MakeSplitMemento(thread, showAtMsgId);
+	const auto top = getMainSectionTop();
+	const auto newPaneCount = int(_splitPanes.size()) + 2;
+	const auto initialWidth = std::max(
+		st::columnMinimalWidthSplit,
+		availableChatsWidth / newPaneCount);
+	const auto geometry = QRect(
+		width() - initialWidth,
+		top,
+		initialWidth,
+		std::max(height() - top, 0));
+	auto pane = std::make_unique<SplitPane>();
+	pane->thread = thread;
+	pane->widget = memento->createSplitWidget(this, _controller, geometry);
+	pane->widget->showFast();
+	pane->visible = true;
+
+	if (_splitWeights.empty()) {
+		_splitWeights = { 0.5, 0.5 };
+	} else {
+		normalizeSplitWeights();
+		const auto newShare = 1.0 / newPaneCount;
+		const auto scale = 1.0 - newShare;
+		for (auto &weight : _splitWeights) {
+			weight *= scale;
+		}
+		_splitWeights.push_back(newShare);
+	}
+	_splitPanes.push_back(std::move(pane));
+	const auto newIndex = int(_splitPanes.size());
+	_focusedSplitPane = newIndex;
+	updateControlsGeometry();
+	orderWidgets();
+	Core::App().hideMediaView();
+	_controller->window().activate();
+	_controller->window().hideSettingsAndLayer();
+	if (splitPaneVisible(newIndex)) {
+		_splitPanes[newIndex - 1]->widget->setInnerFocus();
+	}
+	if (_dialogs) {
+		_dialogs->pushRecentPeer(peer);
+	}
+}
+
+void MainWidget::closeSplitPane(int paneIndex, bool force) {
+	if (_closingSplitPane || _splitPanes.empty()) {
+		return;
+	}
+	if (paneIndex == 0) {
+		const auto showParams = SectionShow(
+			SectionShow::Way::ClearStack,
+			anim::type::instant);
+		if (!force
+			&& preventsCloseSection(
+				crl::guard(this, [=] { closeSplitPane(0); }),
+				showParams)) {
+			return;
+		}
+		const auto guardClosing = gsl::finally([&] {
+			_closingSplitPane = false;
+		});
+		_closingSplitPane = true;
+
+		const auto wasFocused = _focusedSplitPane;
+		auto promoted = std::move(_splitPanes.front());
+		_splitPanes.erase(_splitPanes.begin());
+		if (!_splitWeights.empty()) {
+			_splitWeights.erase(_splitWeights.begin());
+		}
+		normalizeSplitWeights();
+
+		const auto promotedThread = promoted->thread;
+		_focusedSplitPane = (wasFocused <= 1) ? 0 : (wasFocused - 1);
+		if (promoted->widget && Ui::InFocusChain(promoted->widget.data())) {
+			setFocus();
+		}
+		promoted.reset();
+
+		const auto wasForcePrimary = std::exchange(_forcePrimaryTarget, true);
+		const auto guardPrimary = gsl::finally([&] {
+			_forcePrimaryTarget = wasForcePrimary;
+		});
+		if (const auto thread = promotedThread.get()) {
+			_controller->showThread(
+				thread,
+				ShowAtUnreadMsgId,
+				showParams);
+		} else {
+			_controller->clearSectionStack(showParams);
+		}
+		updateControlsGeometry();
+		orderWidgets();
+		setInnerFocus();
+		return;
+	}
+
+	const auto splitIndex = paneIndex - 1;
+	if (splitIndex < 0 || splitIndex >= int(_splitPanes.size())) {
+		return;
+	}
+	const auto widget = _splitPanes[splitIndex]->widget.data();
+	if (!force
+		&& widget
+		&& !Core::App().passcodeLocked()
+		&& widget->preventsClose(
+			crl::guard(this, [=, weak = base::make_weak(widget)] {
+				if (const auto strong = weak.get()) {
+					closeSplitPaneByWidget(strong);
+				}
+			}))) {
+		return;
+	}
+	const auto guardClosing = gsl::finally([&] {
+		_closingSplitPane = false;
+	});
+	_closingSplitPane = true;
+
+	const auto wasFocused = _focusedSplitPane;
+	auto closing = std::move(_splitPanes[splitIndex]);
+	_splitPanes.erase(_splitPanes.begin() + splitIndex);
+	if (paneIndex < int(_splitWeights.size())) {
+		_splitWeights.erase(_splitWeights.begin() + paneIndex);
+	}
+	normalizeSplitWeights();
+
+	if (wasFocused == paneIndex) {
+		_focusedSplitPane = std::min(
+			paneIndex - 1,
+			int(_splitPanes.size()));
+	} else if (wasFocused > paneIndex) {
+		--_focusedSplitPane;
+	}
+	if (closing->widget && Ui::InFocusChain(closing->widget.data())) {
+		setFocus();
+	}
+	closing.reset();
+	updateControlsGeometry();
+	orderWidgets();
+	setInnerFocus();
+}
+
+void MainWidget::closeSplitPaneByWidget(
+		not_null<HistoryView::ChatWidget*> widget) {
+	for (auto i = 0; i != int(_splitPanes.size()); ++i) {
+		if (_splitPanes[i]->widget.data() == widget.get()) {
+			closeSplitPane(i + 1);
+			return;
+		}
+	}
+}
+
+void MainWidget::closeSplitPaneForThread(not_null<Data::Thread*> thread) {
+	const auto index = findSplitPaneIndex(thread);
+	if (index >= 0) {
+		closeSplitPane(index + 1, true);
+	}
+}
+
+void MainWidget::closeAllSplitPanes() {
+	if (_splitPanes.empty()) {
+		return;
+	}
+	auto closing = std::move(_splitPanes);
+	_splitPanes.clear();
+	_splitWeights.clear();
+	_focusedSplitPane = 0;
+	for (const auto &pane : closing) {
+		if (pane->widget && Ui::InFocusChain(pane->widget.data())) {
+			setFocus();
+			break;
+		}
+	}
+	closing.clear();
+	updateControlsGeometry();
+	orderWidgets();
+	updateSplitChrome();
 }

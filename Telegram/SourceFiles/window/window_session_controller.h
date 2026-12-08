@@ -636,6 +636,10 @@ public:
 	void showInNewWindow(
 		SeparateId id,
 		MsgId msgId = ShowAtUnreadMsgId);
+	void openInSplitPane(
+		not_null<Data::Thread*> thread,
+		MsgId msgId = ShowAtUnreadMsgId);
+	[[nodiscard]] int minimalChatsWidth() const;
 
 	void toggleChooseChatTheme(
 		not_null<PeerData*> peer,

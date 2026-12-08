@@ -196,7 +196,7 @@ Cover::Cover(
 				? tr::lng_status_bot_reads_all
 				: tr::lng_status_bot_not_reads_all)(tr::now);
 		}
-		return Data::OnlineText(_user->lastseen(), base::unixtime::now());
+		return Data::OnlineText(_user, base::unixtime::now());
 	}();
 	_status = object_ptr<Ui::FlatLabel>(this, _st.status);
 	_status->setText(statusText);
@@ -335,7 +335,7 @@ void EditParticipantBox::Inner::paintEvent(QPaintEvent *e) {
 				? tr::lng_status_bot_reads_all
 				: tr::lng_status_bot_not_reads_all)(tr::now);
 		}
-		return Data::OnlineText(_user->lastseen(), base::unixtime::now());
+		return Data::OnlineText(_user, base::unixtime::now());
 	}();
 	p.setFont(st::contactsStatusFont);
 	p.setPen(st::contactsStatusFg);

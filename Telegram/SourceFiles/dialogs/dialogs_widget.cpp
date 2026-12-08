@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
 #include "data/data_histories.h"
+#include "data/data_marsgram.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
@@ -887,6 +888,8 @@ void Widget::chosenRow(const ChosenRow &row) {
 			controller()->closeForum();
 		} else if (row.newWindow) {
 			controller()->showInNewWindow(Window::SeparateId(topicJump));
+		} else if (row.splitPane) {
+			controller()->openInSplitPane(topicJump);
 		} else {
 			if (!controller()->adaptive().isOneColumn()
 				&& !topicJump->peer()->useSubsectionTabs()) {
@@ -903,6 +906,8 @@ void Widget::chosenRow(const ChosenRow &row) {
 	} else if (sublistJump) {
 		if (row.newWindow) {
 			controller()->showInNewWindow(Window::SeparateId(sublistJump));
+		} else if (row.splitPane) {
+			controller()->openInSplitPane(sublistJump);
 		} else {
 			controller()->showThread(
 				sublistJump,
@@ -918,6 +923,9 @@ void Widget::chosenRow(const ChosenRow &row) {
 			controller()->showInNewWindow(
 				Window::SeparateId(topic),
 				row.message.fullId.msg);
+		} else if (row.splitPane) {
+			session().data().saveViewAsMessages(topic->forum(), false);
+			controller()->openInSplitPane(topic, row.message.fullId.msg);
 		} else {
 			session().data().saveViewAsMessages(topic->forum(), false);
 			controller()->showThread(topic, row.message.fullId.msg, params);
@@ -964,6 +972,10 @@ void Widget::chosenRow(const ChosenRow &row) {
 				? Window::SeparateType::Chat
 				: Window::SeparateType::Forum;
 			controller()->showInNewWindow(Window::SeparateId(type, history));
+		} else if (row.splitPane
+			&& (forum->peer()->useSubsectionTabs()
+				|| forum->peer()->viewForumAsMessages())) {
+			controller()->openInSplitPane(history);
 		} else {
 			controller()->showForum(
 				forum,
@@ -985,6 +997,12 @@ void Widget::chosenRow(const ChosenRow &row) {
 		if (row.newWindow) {
 			controller()->showInNewWindow(
 				Window::SeparateId(Window::SeparateType::Chat, history));
+		} else if (row.splitPane) {
+			if (const auto active = monoforum->activeSubsectionThread()) {
+				controller()->openInSplitPane(active);
+			} else {
+				controller()->openInSplitPane(history);
+			}
 		} else {
 			if (const auto active = monoforum->activeSubsectionThread()) {
 				controller()->showThread(
@@ -1008,6 +1026,9 @@ void Widget::chosenRow(const ChosenRow &row) {
 		params.highlight = Window::SearchHighlightId(_searchState.query);
 		if (row.newWindow) {
 			controller()->showInNewWindow(peer, showAtMsgId);
+			closeSuggestions();
+		} else if (row.splitPane) {
+			controller()->openInSplitPane(history, showAtMsgId);
 			closeSuggestions();
 		} else {
 			controller()->showThread(history, showAtMsgId, params);
@@ -1491,9 +1512,16 @@ void Widget::setupRecentChatsBar() {
 
 	_recentChatsBar->peerClicked(
 	) | rpl::on_next([=](not_null<PeerData*> peer) {
-		controller()->showPeerHistory(
-			peer,
-			Window::SectionShow::Way::ClearStack);
+		if (base::IsShiftPressed()
+			&& Data::MarsgramFeatureEnabled(
+				&session(),
+				Data::MarsgramFeature::MultiChat)) {
+			controller()->openInSplitPane(peer->owner().history(peer));
+		} else {
+			controller()->showPeerHistory(
+				peer,
+				Window::SectionShow::Way::ClearStack);
+		}
 	}, _recentChatsBar->lifetime());
 
 	controller()->activeChatValue(
@@ -1512,6 +1540,12 @@ void Widget::setupRecentChatsBar() {
 	) | rpl::skip(1) | rpl::on_next([=] {
 		updateControlsGeometry();
 	}, _recentChatsBar->lifetime());
+}
+
+void Widget::pushRecentPeer(not_null<PeerData*> peer) {
+	if (_recentChatsBar) {
+		_recentChatsBar->pushPeer(peer);
+	}
 }
 
 bool Widget::recentChatsBarShown() const {
@@ -2241,6 +2275,10 @@ void Widget::updateSuggestions(anim::type animated) {
 			chosenRow({
 				.key = peer->owner().history(peer),
 				.newWindow = base::IsCtrlPressed(),
+				.splitPane = base::IsShiftPressed()
+					&& Data::MarsgramFeatureEnabled(
+						&session(),
+						Data::MarsgramFeature::MultiChat),
 			});
 			if (!_searchSuggestionsLocked && _searchHasFocus) {
 				setFocus();
@@ -2263,6 +2301,10 @@ void Widget::updateSuggestions(anim::type animated) {
 			chosenRow({
 				.key = peer->owner().history(peer),
 				.newWindow = base::IsCtrlPressed(),
+				.splitPane = base::IsShiftPressed()
+					&& Data::MarsgramFeatureEnabled(
+						&session(),
+						Data::MarsgramFeature::MultiChat),
 			});
 		}, _suggestions->lifetime());
 

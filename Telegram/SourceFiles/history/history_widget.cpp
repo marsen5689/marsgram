@@ -1368,6 +1368,11 @@ void HistoryWidget::refreshTopBarActiveChat() {
 	}
 }
 
+void HistoryWidget::setSplitState(bool active, Fn<void()> closeCallback) {
+	_topBar->setSplitActive(active);
+	_topBar->setSplitCloseCallback(std::move(closeCallback));
+}
+
 void HistoryWidget::refreshTabbedPanel() {
 	if (_peer && controller()->hasTabbedSelectorOwnership()) {
 		createTabbedPanel();

@@ -187,6 +187,7 @@ public:
 	bool isItemCompletelyHidden(HistoryItem *item) const;
 	void updateTopBarSelection(bool keepFocus = false);
 	void updateTopBarChooseForReport();
+	void setSplitState(bool active, Fn<void()> closeCallback);
 	bool handleDrawToReplyRequest(Data::DrawToReplyRequest request);
 
 	void loadMessages();

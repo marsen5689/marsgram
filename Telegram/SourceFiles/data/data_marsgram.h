@@ -28,6 +28,8 @@ enum class MarsgramFeature : uchar {
 	MultiChat,
 	LastseenSeconds,
 	ForeignChats,
+	RatingUsd,
+	CollectiblePrices,
 
 	kCount,
 };

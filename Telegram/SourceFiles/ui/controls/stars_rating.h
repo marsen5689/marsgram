@@ -33,7 +33,8 @@ public:
 		std::shared_ptr<Ui::Show> show,
 		const QString &name,
 		rpl::producer<Data::StarsRating> value,
-		Fn<Data::StarsRatingPending()> pending);
+		Fn<Data::StarsRatingPending()> pending,
+		Fn<bool()> showSpent = nullptr);
 	~StarsRating();
 
 	void raise();
@@ -62,6 +63,7 @@ private:
 
 	rpl::variable<Data::StarsRating> _value;
 	Fn<Data::StarsRatingPending()> _pending;
+	Fn<bool()> _showSpent;
 	rpl::variable<int> _widthValue;
 	const style::LevelShape *_shape = nullptr;
 

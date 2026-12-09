@@ -640,6 +640,34 @@ void BuildMessagesSection(SectionBuilder &builder) {
 		.keywords = { u"id"_q, u"profile"_q, u"peer"_q },
 	});
 	AddFeatureToggle(builder, {
+		.feature = Feature::CollectiblePrices,
+		.id = u"marsgram/collectible_prices"_q,
+		.title = tr::lng_marsgram_collectible_prices(),
+		.icon = &st::menuIconFragment,
+		.keywords = {
+			u"nft"_q,
+			u"fragment"_q,
+			u"price"_q,
+			u"collectible"_q,
+			u"username"_q,
+			u"phone"_q,
+			u"888"_q,
+		},
+	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::RatingUsd,
+		.id = u"marsgram/rating_usd"_q,
+		.title = tr::lng_marsgram_rating_usd(),
+		.icon = &st::menuIconEarn,
+		.keywords = {
+			u"rating"_q,
+			u"stars"_q,
+			u"usd"_q,
+			u"dollar"_q,
+			u"spent"_q,
+		},
+	});
+	AddFeatureToggle(builder, {
 		.feature = Feature::MultiChat,
 		.id = u"marsgram/multi_chat"_q,
 		.title = tr::lng_marsgram_multi_chat(),

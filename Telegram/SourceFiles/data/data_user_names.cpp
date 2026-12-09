@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user_names.h"
 
 #include "apiwrap.h"
+#include "data/data_marsgram.h"
 #include "main/main_session.h"
 
 #include <QtCore/QFile>
@@ -42,6 +43,11 @@ std::optional<CollectiblePrice> CollectiblePrices::lookup(
 void CollectiblePrices::resolve(
 		not_null<Main::Session*> session,
 		const QString &username) {
+	if (!MarsgramFeatureEnabled(
+			session,
+			MarsgramFeature::CollectiblePrices)) {
+		return;
+	}
 	if (!_loaded) {
 		loadFromDisk();
 	}

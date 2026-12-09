@@ -214,11 +214,21 @@ void FillRatingLimit(
 		limitLinePadding);
 }
 
+[[nodiscard]] QString FormatRatingSpentUsd(int stars) {
+	const auto absStars = (stars < 0) ? -int64(stars) : int64(stars);
+	const auto absDollars = (absStars * 3 + 100) / 200;
+	const auto negative = (stars < 0) && (absDollars > 0);
+	return (negative ? QString(QChar(0x2212)) : QString())
+		+ u"$"_q
+		+ Lang::FormatCountDecimal(absDollars);
+}
+
 void AboutRatingBox(
 		not_null<GenericBox*> box,
 		const QString &name,
 		Counters data,
-		Data::StarsRatingPending pending) {
+		Data::StarsRatingPending pending,
+		bool showSpent) {
 	box->setWidth(st::boxWideWidth);
 	box->setStyle(st::boostBox);
 
@@ -282,6 +292,28 @@ void AboutRatingBox(
 		object_ptr<FlatLabel>(box, std::move(title), st::infoStarsTitle),
 		st::boxRowPadding + QMargins(0, st::boostTitleSkip / 2, 0, 0),
 		style::al_top);
+
+	if (showSpent && (data.level >= 0 || data.stars != 0 || pending)) {
+		auto spent = state->data.value(
+		) | rpl::map([](Counters counters)
+		-> rpl::producer<TextWithEntities> {
+			if (counters.level < 0 && !counters.stars) {
+				return rpl::single(tr::marked());
+			}
+			return tr::lng_marsgram_rating_spent(
+				lt_amount,
+				rpl::single(
+					tr::bold(FormatRatingSpentUsd(counters.stars))),
+				tr::marked);
+		}) | rpl::flatten_latest();
+		box->addRow(
+			object_ptr<FlatLabel>(
+				box,
+				std::move(spent),
+				st::boostText),
+			st::boxRowPadding + st::starsRatingSpentPadding,
+			style::al_top);
+	}
 
 	if (pending) {
 		const auto now = base::unixtime::now();
@@ -431,12 +463,14 @@ StarsRating::StarsRating(
 	std::shared_ptr<Show> show,
 	const QString &name,
 	rpl::producer<Counters> value,
-	Fn<Data::StarsRatingPending()> pending)
+	Fn<Data::StarsRatingPending()> pending,
+	Fn<bool()> showSpent)
 : _widget(std::make_unique<AbstractButton>(parent))
 , _show(std::move(show))
 , _name(name)
 , _value(std::move(value))
-, _pending(std::move(pending)) {
+, _pending(std::move(pending))
+, _showSpent(std::move(showSpent)) {
 	init();
 }
 
@@ -454,9 +488,12 @@ void StarsRating::init() {
 		if (!_value.current()) {
 			return;
 		}
-		_show->show(Box(AboutRatingBox, _name, _value.current(), _pending
-			? _pending()
-			: Data::StarsRatingPending()));
+		_show->show(Box(
+			AboutRatingBox,
+			_name,
+			_value.current(),
+			_pending ? _pending() : Data::StarsRatingPending(),
+			_showSpent && _showSpent()));
 	});
 
 	_widget->resize(_widget->width(), st::level1.icon.height());

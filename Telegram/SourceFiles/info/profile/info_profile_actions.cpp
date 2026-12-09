@@ -174,11 +174,33 @@ base::options::toggle ShowChannelJoinedBelowAbout({
 	return QString::number(qint64(peerToUser(peer->id).bare));
 }
 
+[[nodiscard]] rpl::producer<bool> CollectiblePricesUpdates(
+		not_null<PeerData*> peer) {
+	return Data::MarsgramFeatureValue(
+		&peer->session(),
+		Data::MarsgramFeature::CollectiblePrices
+	) | rpl::map([](bool enabled) -> rpl::producer<bool> {
+		if (!enabled) {
+			return rpl::single(false);
+		}
+		return rpl::single(
+			true
+		) | rpl::then(
+			Data::GetCollectiblePrices().updated() | rpl::map_to(true)
+		);
+	}) | rpl::flatten_latest();
+}
+
 [[nodiscard]] TextWithEntities AppendCollectiblePrice(
 		not_null<PeerData*> peer,
 		const QString &username,
 		TextWithEntities link,
 		bool phone = false) {
+	if (!Data::MarsgramFeatureEnabled(
+			&peer->session(),
+			Data::MarsgramFeature::CollectiblePrices)) {
+		return link;
+	}
 	if (phone || !peer->isUsernameEditable(username)) {
 		auto &prices = Data::GetCollectiblePrices();
 		prices.resolve(&peer->session(), username);
@@ -216,8 +238,11 @@ base::options::toggle ShowChannelJoinedBelowAbout({
 	return rpl::combine(
 		UsernamesValue(peer),
 		std::move(fallback),
-		rpl::single(rpl::empty_value()) | rpl::then(Data::GetCollectiblePrices().updated() | rpl::to_empty)
-	) | rpl::map([=](std::vector<TextWithEntities> usernames, QString text, auto) {
+		CollectiblePricesUpdates(peer)
+	) | rpl::map([=](
+			std::vector<TextWithEntities> usernames,
+			QString text,
+			bool showPrices) {
 		if (usernames.size() < 2) {
 			return TextWithEntities{ .text = text };
 		} else {
@@ -236,7 +261,12 @@ base::options::toggle ShowChannelJoinedBelowAbout({
 				auto link = tr::link(
 					'@' + rawUsername,
 					username.entities.front().data());
-				link = AppendCollectiblePrice(peer, rawUsername, std::move(link));
+				if (showPrices) {
+					link = AppendCollectiblePrice(
+						peer,
+						rawUsername,
+						std::move(link));
+				}
 				result.append(std::move(link));
 				if (!isLast) {
 					result.append(u", "_q);
@@ -1753,13 +1783,9 @@ BlockPart DetailsFiller::makeInfo() {
 
 		auto phoneText = rpl::combine(
 			PhoneOrHiddenValue(user),
-			rpl::single(
-				rpl::empty_value()
-			) | rpl::then(
-				Data::GetCollectiblePrices().updated() | rpl::to_empty
-			)
-		) | rpl::map([=](TextWithEntities phone, auto) {
-			return IsCollectiblePhone(user)
+			CollectiblePricesUpdates(user)
+		) | rpl::map([=](TextWithEntities phone, bool showPrices) {
+			return (showPrices && IsCollectiblePhone(user))
 				? AppendCollectiblePrice(
 					user,
 					'+' + user->phone(),
@@ -1803,14 +1829,16 @@ BlockPart DetailsFiller::makeInfo() {
 
 		auto usernameText = rpl::combine(
 			UsernameValue(user, true),
-			rpl::single(rpl::empty_value()) | rpl::then(Data::GetCollectiblePrices().updated() | rpl::to_empty)
-		) | rpl::map([=](TextWithEntities u, auto) {
+			CollectiblePricesUpdates(user)
+		) | rpl::map([=](TextWithEntities u, bool showPrices) {
 			if (u.text.isEmpty()) {
-				return TextWithEntities();
+				return tr::marked();
 			}
 			const auto rawUsername = u.text.mid(1);
 			auto link = tr::link(u, UsernameUrl(user, rawUsername));
-			return AppendCollectiblePrice(user, rawUsername, std::move(link));
+			return showPrices
+				? AppendCollectiblePrice(user, rawUsername, std::move(link))
+				: link;
 		});
 
 		const auto usernameLine = addInfoOneLine(
@@ -1826,11 +1854,12 @@ BlockPart DetailsFiller::makeInfo() {
 		usernameLine.subtext->overrideLinkClickHandler(callback);
 		usernameLine.text->setContextMenuHook(lnkHook);
 		usernameLine.subtext->setContextMenuHook(lnkHook);
-		UsernameValue(
-			user,
-			true
+		rpl::combine(
+			UsernameValue(user, true),
+			CollectiblePricesUpdates(user)
 		) | rpl::on_next([=, label = usernameLine.text](
-				const TextWithEntities &u) {
+				const TextWithEntities &u,
+				bool) {
 			if (u.text.isEmpty()) {
 				return;
 			}
@@ -1911,11 +1940,11 @@ BlockPart DetailsFiller::makeInfo() {
 			: QString();
 		auto linkText = rpl::combine(
 			LinkValue(peer, true, topicRootId),
-			rpl::single(rpl::empty_value()) | rpl::then(Data::GetCollectiblePrices().updated() | rpl::to_empty)
-		) | rpl::map([=](const LinkWithUrl &link, auto) {
+			CollectiblePricesUpdates(peer)
+		) | rpl::map([=](const LinkWithUrl &link, bool showPrices) {
 			const auto text = link.text;
 			if (text.isEmpty()) {
-				return TextWithEntities();
+				return tr::marked();
 			}
 			auto result = tr::link(
 				(text.startsWith(u"https://"_q)
@@ -1923,8 +1952,13 @@ BlockPart DetailsFiller::makeInfo() {
 					: text) + addToLink,
 				(addToLink.isEmpty() ? link.url : (text + addToLink)));
 			const auto primaryUsername = peer->username();
-			if (!primaryUsername.isEmpty() && addToLink.isEmpty()) {
-				result = AppendCollectiblePrice(peer, primaryUsername, std::move(result));
+			if (showPrices
+				&& !primaryUsername.isEmpty()
+				&& addToLink.isEmpty()) {
+				result = AppendCollectiblePrice(
+					peer,
+					primaryUsername,
+					std::move(result));
 			}
 			return result;
 		});
@@ -1943,11 +1977,12 @@ BlockPart DetailsFiller::makeInfo() {
 		linkLine.subtext->overrideLinkClickHandler(linkCallback);
 		linkLine.text->setContextMenuHook(lnkHook);
 		linkLine.subtext->setContextMenuHook(lnkHook);
-		LinkValue(
-			_peer,
-			true,
-			topicRootId
-		) | rpl::on_next([=, label = linkLine.text](const LinkWithUrl &link) {
+		rpl::combine(
+			LinkValue(_peer, true, topicRootId),
+			CollectiblePricesUpdates(_peer)
+		) | rpl::on_next([=, label = linkLine.text](
+				const LinkWithUrl &link,
+				bool) {
 			if (link.text.isEmpty()) {
 				return;
 			}

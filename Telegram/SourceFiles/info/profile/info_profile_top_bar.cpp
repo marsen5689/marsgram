@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_emoji_statuses.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
+#include "data/data_marsgram.h"
 #include "data/data_peer.h"
 #include "data/data_peer_values.h"
 #include "data/data_photo.h"
@@ -442,7 +443,12 @@ TopBar::TopBar(
 		Data::StarsRatingValue(_peer),
 		(_peer->isSelf()
 			? [=] { return _peer->owner().pendingStarsRating(); }
-			: Fn<Data::StarsRatingPending()>()))
+			: Fn<Data::StarsRatingPending()>()),
+		[peer = _peer] {
+			return Data::MarsgramFeatureEnabled(
+				&peer->session(),
+				Data::MarsgramFeature::RatingUsd);
+		})
 	: nullptr)
 , _status(this, QString(), statusStyle())
 , _statusLabel(std::make_unique<StatusLabel>(_status.data(), _peer))

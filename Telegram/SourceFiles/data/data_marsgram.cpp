@@ -59,6 +59,9 @@ private:
 	case MarsgramFeature::LastseenSeconds:
 		return "marsgram_lastseen_seconds";
 	case MarsgramFeature::ForeignChats: return "marsgram_foreign_chats";
+	case MarsgramFeature::RatingUsd: return "marsgram_rating_usd";
+	case MarsgramFeature::CollectiblePrices:
+		return "marsgram_collectible_prices";
 	case MarsgramFeature::kCount: break;
 	}
 	Unexpected("Feature in Data::PrefKey.");

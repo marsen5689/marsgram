@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "data/data_smart_tabs.h"
 #include "history/history.h"
+#include "history/view/history_view_multipanel_bar.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "mainwindow.h"
@@ -651,6 +652,17 @@ void BuildMessagesSection(SectionBuilder &builder) {
 		.title = tr::lng_marsgram_lastseen_seconds(),
 		.icon = &st::menuIconTimer,
 		.keywords = { u"lastseen"_q, u"online"_q, u"seconds"_q, u"time"_q },
+	});
+	builder.addButton({
+		.id = u"marsgram/multipanel"_q,
+		.title = tr::lng_marsgram_multipanel_title(),
+		.icon = { &st::menuIconShowAll },
+		.onClick = [=] {
+			controller->show(Box(
+				HistoryView::MultipanelSettingsBox,
+				controller));
+		},
+		.keywords = { u"multipanel"_q, u"panel"_q, u"media"_q, u"chat"_q },
 	});
 
 	builder.addSkip();

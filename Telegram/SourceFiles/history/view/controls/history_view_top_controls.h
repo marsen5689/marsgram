@@ -43,6 +43,7 @@ namespace HistoryView {
 class BusinessBotStatus;
 class ContactStatus;
 class ListWidget;
+class MultipanelBar;
 class PaysStatus;
 class PinnedTracker;
 class TopicReopenBar;
@@ -99,6 +100,7 @@ private:
 	void setupRootView();
 	void resetRepliesRootView();
 	void setupTopicReopenBar();
+	void setupMultipanelBar();
 	void setupTranslateBar();
 	void setupGroupCallBar();
 	void setupRequestsBar();
@@ -140,6 +142,7 @@ private:
 	const std::unique_ptr<Ui::RpWidget> _topBars;
 	std::unique_ptr<Ui::GroupCallBar> _groupCallBar;
 	std::unique_ptr<Ui::RequestsBar> _requestsBar;
+	std::unique_ptr<MultipanelBar> _multipanelBar;
 	std::unique_ptr<TranslateBar> _translateBar;
 	std::unique_ptr<PinnedTracker> _pinnedTracker;
 	std::unique_ptr<Ui::PinnedBar> _pinnedBar;
@@ -155,6 +158,7 @@ private:
 	int _width = 0;
 	int _groupCallBarHeight = 0;
 	int _requestsBarHeight = 0;
+	int _multipanelBarHeight = 0;
 	int _translateBarHeight = 0;
 	int _pinnedBarHeight = 0;
 	int _sponsoredMessageBarHeight = 0;

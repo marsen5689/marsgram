@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_thread.h"
 #include "history/view/history_view_contact_status.h"
 #include "history/view/history_view_group_call_bar.h"
+#include "history/view/history_view_multipanel_bar.h"
 #include "history/view/history_view_pinned_bar.h"
 #include "history/view/history_view_pinned_section.h"
 #include "history/view/history_view_pinned_tracker.h"
@@ -196,6 +197,9 @@ void TopControls::finishAnimating() {
 	if (_requestsBar) {
 		_requestsBar->finishAnimating();
 	}
+	if (_multipanelBar) {
+		_multipanelBar->finishAnimating();
+	}
 	if (_translateBar) {
 		_translateBar->finishAnimating();
 	}
@@ -220,6 +224,8 @@ void TopControls::setRepliesRootId(MsgId repliesRootId) {
 	_repliesRootDestroyed = false;
 	resetPinnedState();
 	resetRepliesRootView();
+	_multipanelBar = nullptr;
+	_multipanelBarHeight = 0;
 	rebuildModeSensitiveBars();
 	updateLayout();
 	applyHeightChangeWithRelayout(was, height());
@@ -235,6 +241,8 @@ void TopControls::setTopic(Data::ForumTopic *topic) {
 	resetRepliesRootView();
 	_topicReopenBar = nullptr;
 	_topicReopenBarHeight = 0;
+	_multipanelBar = nullptr;
+	_multipanelBarHeight = 0;
 	rebuildModeSensitiveBars();
 	updateLayout();
 	applyHeightChangeWithRelayout(was, height());
@@ -449,6 +457,36 @@ void TopControls::setupTopicReopenBar() {
 			applyHeightChangeWithRelayout(was, this->height());
 		}
 	}, _topicReopenBar->bar().lifetime());
+}
+
+void TopControls::setupMultipanelBar() {
+	_multipanelBar = std::make_unique<MultipanelBar>(
+		_topBars.get(),
+		_controller,
+		_history,
+		_topic,
+		_sublist);
+	_controller->adaptive().oneColumnValue(
+	) | rpl::on_next([=, raw = _multipanelBar.get()](bool one) {
+		raw->setShadowGeometryPostprocess([=](QRect geometry) {
+			if (!one) {
+				geometry.setLeft(geometry.left() + st::lineWidth);
+			}
+			return geometry;
+		});
+	}, _multipanelBar->lifetime());
+
+	_multipanelBarHeight = _multipanelBar->height();
+	_multipanelBar->heightValue(
+	) | rpl::on_next([=](int height) {
+		if (height == _multipanelBarHeight) {
+			return;
+		}
+		const auto was = this->height();
+		_multipanelBarHeight = height;
+		updateLayout();
+		applyHeightChangeWithTopMoved(was, this->height());
+	}, _multipanelBar->lifetime());
 }
 
 void TopControls::setupTranslateBar() {
@@ -1141,6 +1179,17 @@ void TopControls::rebuildModeSensitiveBars() {
 		_topicReopenBar = nullptr;
 		_topicReopenBarHeight = 0;
 	}
+	const auto allowMultipanel = (_topic != nullptr)
+		|| (_sublist != nullptr)
+		|| !_repliesRootId;
+	if (allowMultipanel) {
+		if (!_multipanelBar) {
+			setupMultipanelBar();
+		}
+	} else if (_multipanelBar) {
+		_multipanelBar = nullptr;
+		_multipanelBarHeight = 0;
+	}
 	updateZOrder();
 }
 
@@ -1150,6 +1199,11 @@ void TopControls::updateLayout() {
 		? _pinnedBar.get()
 		: _hidingPinnedBar.get();
 	_topBars->move(0, 0);
+	if (_multipanelBar) {
+		_multipanelBar->move(0, top);
+		_multipanelBar->resizeToWidth(_width);
+		top += _multipanelBarHeight;
+	}
 	if (_repliesRootView) {
 		_repliesRootView->move(0, top);
 		_repliesRootView->resizeToWidth(_width);
@@ -1235,6 +1289,9 @@ void TopControls::updateZOrder() {
 	}
 	if (_repliesRootView) {
 		_repliesRootView->raise();
+	}
+	if (_multipanelBar) {
+		_multipanelBar->raise();
 	}
 }
 

@@ -124,6 +124,7 @@ class BusinessBotStatus;
 class ChannelBarButton;
 class Element;
 class PinnedTracker;
+class MultipanelBar;
 class TranslateBar;
 class ComposeSearch;
 class SubsectionTabs;
@@ -645,6 +646,7 @@ private:
 	void updateReplyEditText(not_null<HistoryItem*> item);
 
 	void updatePinnedViewer();
+	void setupMultipanelBar();
 	void setupTranslateBar();
 	void setupPinnedTracker();
 	void checkPinnedBarState();
@@ -848,6 +850,9 @@ private:
 	object_ptr<Ui::IconButton> _fieldBarCancel;
 
 	std::unique_ptr<Ui::RpWidget> _topBars;
+
+	std::unique_ptr<HistoryView::MultipanelBar> _multipanelBar;
+	int _multipanelBarHeight = 0;
 
 	std::unique_ptr<HistoryView::TranslateBar> _translateBar;
 	int _translateBarHeight = 0;

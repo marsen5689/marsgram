@@ -130,6 +130,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_scheduled_section.h"
 #include "history/view/history_view_self_forwards_tagger.h"
 #include "history/view/history_view_service_message.h"
+#include "history/view/history_view_multipanel_bar.h"
 #include "history/view/history_view_sticker_toast.h"
 #include "history/view/history_view_subsection_tabs.h"
 #include "history/view/history_view_top_bar_widget.h"
@@ -2333,6 +2334,9 @@ void HistoryWidget::orderWidgets() {
 	if (_groupCallBar) {
 		_groupCallBar->raise();
 	}
+	if (_multipanelBar) {
+		_multipanelBar->raise();
+	}
 	if (_chooseTheme) {
 		_chooseTheme->raise();
 	}
@@ -3535,6 +3539,8 @@ void HistoryWidget::showHistory(
 		_sponsoredMessageBar = nullptr;
 		_pinnedBar = nullptr;
 		_hidingPinnedBar = nullptr;
+		_multipanelBar = nullptr;
+		_multipanelBarHeight = 0;
 		_translateBar = nullptr;
 		_pinnedTracker = nullptr;
 		_groupCallBar = nullptr;
@@ -3740,6 +3746,7 @@ void HistoryWidget::showHistory(
 
 		_updateHistoryItems.cancel();
 
+		setupMultipanelBar();
 		setupTranslateBar();
 		setupPinnedTracker();
 		setupGroupCallBar();
@@ -6509,6 +6516,9 @@ void HistoryWidget::showAnimated(
 	if (_pinnedBar) {
 		_pinnedBar->finishAnimating();
 	}
+	if (_multipanelBar) {
+		_multipanelBar->finishAnimating();
+	}
 	if (_translateBar) {
 		_translateBar->finishAnimating();
 	}
@@ -6557,6 +6567,9 @@ void HistoryWidget::showFinished() {
 	if (_pinnedBar) {
 		_pinnedBar->finishAnimating();
 	}
+	if (_multipanelBar) {
+		_multipanelBar->finishAnimating();
+	}
 	if (_translateBar) {
 		_translateBar->finishAnimating();
 	}
@@ -6592,6 +6605,9 @@ void HistoryWidget::doneShow() {
 	checkSponsoredMessageBar();
 	if (_sponsoredMessageBar) {
 		_sponsoredMessageBar->finishAnimating();
+	}
+	if (_multipanelBar) {
+		_multipanelBar->finishAnimating();
 	}
 	if (_translateBar) {
 		_translateBar->finishAnimating();
@@ -8525,7 +8541,13 @@ void HistoryWidget::updateControlsGeometry() {
 
 	_topBars->move(tabsLeftSkip, _topBar->bottomNoMargins()
 		+ (_subsectionTabs ? _subsectionTabs->topSkip() : 0));
-	const auto groupCallTop = 0;
+	const auto multipanelTop = 0;
+	if (_multipanelBar) {
+		_multipanelBar->move(0, multipanelTop);
+		_multipanelBar->resizeToWidth(innerWidth);
+	}
+	const auto groupCallTop = multipanelTop
+		+ (_multipanelBar ? _multipanelBar->height() : 0);
 	if (_groupCallBar) {
 		_groupCallBar->move(0, groupCallTop);
 		_groupCallBar->resizeToWidth(innerWidth);
@@ -8843,6 +8865,9 @@ void HistoryWidget::updateHistoryGeometry(
 		- subsectionTabsTop
 		- (_subsectionTabs ? _subsectionTabs->topSkip() : 0)
 		- (_subsectionTabs ? _subsectionTabs->bottomSkip() : 0);
+	if (_multipanelBar) {
+		newScrollHeight -= _multipanelBar->height();
+	}
 	if (_translateBar) {
 		newScrollHeight -= _translateBar->height();
 	}
@@ -9950,6 +9975,40 @@ void HistoryWidget::checkLastPinnedClickedIdReset(
 		_minPinnedId = std::nullopt;
 		updatePinnedViewer();
 	}
+}
+
+void HistoryWidget::setupMultipanelBar() {
+	Expects(_history != nullptr);
+
+	_multipanelBar = std::make_unique<HistoryView::MultipanelBar>(
+		_topBars.get(),
+		controller(),
+		_history);
+
+	controller()->adaptive().oneColumnValue(
+	) | rpl::on_next([=, raw = _multipanelBar.get()](bool one) {
+		raw->setShadowGeometryPostprocess([=](QRect geometry) {
+			if (!one) {
+				geometry.setLeft(geometry.left() + st::lineWidth);
+			}
+			return geometry;
+		});
+	}, _multipanelBar->lifetime());
+
+	_multipanelBarHeight = _multipanelBar->height();
+	_multipanelBar->heightValue(
+	) | rpl::on_next([=](int height) {
+		if (height == _multipanelBarHeight) {
+			return;
+		}
+		_topDelta = _preserveScrollTop ? 0 : (height - _multipanelBarHeight);
+		_multipanelBarHeight = height;
+		updateHistoryGeometry();
+		updateControlsGeometry();
+		_topDelta = 0;
+	}, _multipanelBar->lifetime());
+
+	orderWidgets();
 }
 
 void HistoryWidget::setupTranslateBar() {

@@ -1356,3 +1356,48 @@ toastCheckIcon: icon {{ "toast/check-36x36", toastFg }};
 
 historySummaryStars: icon {{ "chat/summary_stars-24x24", msgServiceFg }};
 historySummaryArrows: icon {{ "chat/summary_arrows-24x24", msgServiceFg }};
+
+historyMultipanelBarHeight: 36px;
+historyMultipanelBarPadding: margins(8px, 0px, 8px, 0px);
+historyMultipanelButtonMinStep: 28px;
+historyMultipanelButton: IconButton(defaultIconButton) {
+	width: 34px;
+	height: historyMultipanelBarHeight;
+	iconPosition: point(-1px, -1px);
+	rippleAreaPosition: point(2px, 3px);
+	rippleAreaSize: 30px;
+	ripple: defaultRippleAnimationBgOver;
+}
+historyMultipanelActionAdmins: icon {{ "menu/admin", windowBoldFg }};
+historyMultipanelActionAdminsOver: icon {{ "menu/admin", windowFg }};
+historyMultipanelActionMembers: icon {{ "menu/groups", windowBoldFg }};
+historyMultipanelActionMembersOver: icon {{ "menu/groups", windowFg }};
+historyMultipanelActionRecent: icon {{ "menu/group_log", windowBoldFg }};
+historyMultipanelActionRecentOver: icon {{ "menu/group_log", windowFg }};
+historyMultipanelActionStats: icon {{ "menu/stats", windowBoldFg }};
+historyMultipanelActionStatsOver: icon {{ "menu/stats", windowFg }};
+historyMultipanelActionStopBot: icon {{ "calls/group_calls_raised_hand", windowBoldFg }};
+historyMultipanelActionStopBotOver: icon {{ "calls/group_calls_raised_hand", windowFg }};
+historyMultipanelActionRestartBot: icon {{ "menu/restart_bot", windowBoldFg }};
+historyMultipanelActionRestartBotOver: icon {{ "menu/restart_bot", windowFg }};
+historyMultipanelMediaPhoto: icon {{ "menu/image", menuIconFg }};
+historyMultipanelMediaPhotoOver: icon {{ "menu/image", menuIconFgOver }};
+historyMultipanelMediaVideo: icon {{ "info/info_media_video", menuIconFg }};
+historyMultipanelMediaVideoOver: icon {{ "info/info_media_video", menuIconFgOver }};
+historyMultipanelMediaFile: icon {{ "menu/file", menuIconFg }};
+historyMultipanelMediaFileOver: icon {{ "menu/file", menuIconFgOver }};
+historyMultipanelMediaMusic: icon {{ "menu/sound_enable", menuIconFg }};
+historyMultipanelMediaMusicOver: icon {{ "menu/sound_enable", menuIconFgOver }};
+historyMultipanelMediaLink: icon {{ "menu/link", menuIconFg }};
+historyMultipanelMediaLinkOver: icon {{ "menu/link", menuIconFgOver }};
+historyMultipanelMediaVoice: icon {{ "info/info_media_voice", menuIconFg }};
+historyMultipanelMediaVoiceOver: icon {{ "info/info_media_voice", menuIconFgOver }};
+historyMultipanelMediaGif: icon {{ "menu/gif", menuIconFg }};
+historyMultipanelMediaGifOver: icon {{ "menu/gif", menuIconFgOver }};
+historyMultipanelSettingsStopBot: icon {{ "calls/group_calls_raised_hand", menuIconColor }};
+historyMultipanelSettingsVideo: icon {{ "info/info_media_video", menuIconColor }};
+historyMultipanelSettingsVoice: icon {{ "info/info_media_voice", menuIconColor }};
+historyMultipanelBox: Box(defaultBox) {
+	buttonPadding: margins(0px, 0px, 0px, 12px);
+	buttonHeight: 0px;
+}

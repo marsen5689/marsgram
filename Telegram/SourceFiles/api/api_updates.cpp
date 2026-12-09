@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_folder.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
+#include "data/data_ghost_read.h"
 #include "data/data_group_call.h"
 #include "data/data_histories.h"
 #include "data/data_message_reactions.h"
@@ -1424,6 +1425,10 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 	case mtpc_updateReadMessagesContents: {
 		const auto &d = update.c_updateReadMessagesContents();
 		const auto readDate = d.vdate().value_or_empty();
+		Data::GhostReadContentsServerRead(
+			_session,
+			PeerId(),
+			d.vmessages().v);
 		auto unknownReadIds = base::flat_set<MsgId>();
 		for (const auto &msgId : d.vmessages().v) {
 			if (const auto item = _session->data().nonChannelMessage(msgId.v)) {
@@ -1853,6 +1858,10 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 			}
 			return;
 		}
+		Data::GhostReadContentsServerRead(
+			&session(),
+			channel->id,
+			d.vmessages().v);
 		auto unknownReadIds = base::flat_set<MsgId>();
 		for (const auto &msgId : d.vmessages().v) {
 			if (auto item = session().data().message(channel->id, msgId.v)) {
@@ -1925,7 +1934,11 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 				item->updateReactions(&d.vreactions());
 			} else {
 				const auto hasUnreadReaction = Data::Reactions::HasUnread(
-					d.vreactions());
+					d.vreactions())
+					&& !Data::GhostReadReactionsLocal(
+						history,
+						d.vmsg_id().v,
+						&d.vreactions());
 				if (hasUnreadReaction || history->unreadReactions().has()) {
 					// The unread reactions count could change.
 					history->owner().histories().requestDialogEntry(history);

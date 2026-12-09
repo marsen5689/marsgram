@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_forum.h"
+#include "data/data_ghost_read.h"
 #include "data/data_histories.h"
 #include "data/data_replies_list.h"
 #include "data/data_send_action.h"
@@ -426,8 +427,14 @@ void ForumTopic::applyTopic(const MTPDforumTopic &data) {
 			data.vunread_count().v);
 		_replies->setOutboxReadTill(data.vread_outbox_max_id().v);
 		applyTopicTopMessage(data.vtop_message().v);
-		unreadMentions().setCount(data.vunread_mentions_count().v);
-		unreadReactions().setCount(data.vunread_reactions_count().v);
+		unreadMentions().setCount(Data::GhostReadApplyToCount(
+			this,
+			Data::GhostReadContent::Mentions,
+			data.vunread_mentions_count().v));
+		unreadReactions().setCount(Data::GhostReadApplyToCount(
+			this,
+			Data::GhostReadContent::Reactions,
+			data.vunread_reactions_count().v));
 		unreadPollVotes().setCount(data.vunread_poll_votes_count().v);
 	}
 }

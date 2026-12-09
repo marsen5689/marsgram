@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_channel.h"
 #include "data/data_chat_filters.h"
 #include "data/data_forum_topic.h"
+#include "data/data_ghost_read.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "history/history.h"
@@ -196,6 +197,10 @@ void Proxy::addSlice(const MTPmessages_Messages &slice, int alreadyLoaded) {
 	if (!weak) {
 		return;
 	}
+	const auto afterId = (alreadyLoaded && _data)
+		? resolveList().maxLoaded()
+		: MsgId();
+	auto receivedIds = base::flat_set<MsgId>();
 	auto added = false;
 	const auto localFlags = MessageFlags();
 	const auto type = NewMessageType::Existing;
@@ -208,6 +213,7 @@ void Proxy::addSlice(const MTPmessages_Messages &slice, int alreadyLoaded) {
 		if (!weak) {
 			return;
 		}
+		receivedIds.emplace(item->id);
 		if (_type == Type::PollVotes) {
 			item->setHasUnreadPollVote();
 		}
@@ -226,6 +232,27 @@ void Proxy::addSlice(const MTPmessages_Messages &slice, int alreadyLoaded) {
 			resolveList().insert(item->id);
 			added = true;
 		}
+	}
+	if (_type != Type::PollVotes) {
+		const auto content = (_type == Type::Mentions)
+			? Data::GhostReadContent::Mentions
+			: Data::GhostReadContent::Reactions;
+		const auto complete = !alreadyLoaded
+			&& (int(receivedIds.size()) >= fullCount);
+		const auto tillId = complete
+			? ServerMaxMsgId
+			: receivedIds.empty()
+			? afterId
+			: receivedIds.back();
+		const auto local = Data::GhostReadApplySlice(
+			_thread,
+			content,
+			receivedIds,
+			afterId,
+			tillId);
+		fullCount = std::max(
+			fullCount - local,
+			_data ? resolveList().loadedCount() : 0);
 	}
 	if (!added) {
 		fullCount = _data ? resolveList().loadedCount() : 0;

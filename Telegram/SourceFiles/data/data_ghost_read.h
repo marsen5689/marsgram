@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 class History;
+class HistoryItem;
 class PeerData;
 
 namespace Main {
@@ -53,6 +54,31 @@ void GhostReadServerRead(
 	MsgId tillId,
 	std::optional<int> stillUnread);
 void GhostReadForgetLocal(not_null<History*> history, MsgId tillId);
+
+enum class GhostReadContent {
+	Mentions,
+	Reactions,
+};
+void GhostReadContentsLocally(not_null<HistoryItem*> item);
+[[nodiscard]] bool GhostReadMediaLocal(not_null<const HistoryItem*> item);
+[[nodiscard]] bool GhostReadReactionsLocal(
+	not_null<History*> history,
+	MsgId msgId,
+	const MTPMessageReactions *reactions);
+[[nodiscard]] int GhostReadApplyToCount(
+	not_null<Thread*> thread,
+	GhostReadContent content,
+	int count);
+[[nodiscard]] int GhostReadApplySlice(
+	not_null<Thread*> thread,
+	GhostReadContent content,
+	const base::flat_set<MsgId> &ids,
+	MsgId afterId,
+	MsgId tillId);
+void GhostReadContentsServerRead(
+	not_null<Main::Session*> session,
+	PeerId channelId,
+	const QVector<MTPint> &ids);
 
 [[nodiscard]] bool CanSendReadReceiptManually(not_null<History*> history);
 void SendReadReceiptManually(not_null<History*> history);

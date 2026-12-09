@@ -37,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
 #include "data/data_game.h"
+#include "data/data_ghost_read.h"
 #include "data/data_group_call.h" // Data::GroupCall::id().
 #include "data/data_histories.h"
 #include "data/data_history_messages.h"
@@ -683,6 +684,12 @@ HistoryItem::HistoryItem(
 		if (base::unixtime::now() < TimeId(until->v)) {
 			history->owner().histories().reportDelivery(this);
 		}
+	}
+	if (hasUnreadMediaFlag()
+		&& isRegular()
+		&& !Has<HistoryServiceSelfDestruct>()
+		&& Data::GhostReadMediaLocal(this)) {
+		_flags &= ~MessageFlag::MediaIsUnread;
 	}
 }
 
@@ -5579,8 +5586,16 @@ void HistoryItem::createComponentsHelper(HistoryItemCommonFields &&fields) {
 void HistoryItem::setReactions(const MTPMessageReactions *reactions) {
 	Expects(!_reactions);
 
-	if (changeReactions(reactions) && _reactions->hasUnread()) {
-		_flags |= MessageFlag::HasUnreadReaction;
+	const auto changed = changeReactions(reactions);
+	const auto readLocally = reactions
+		&& isRegular()
+		&& Data::GhostReadReactionsLocal(_history, id, reactions);
+	if (changed && _reactions->hasUnread()) {
+		if (readLocally) {
+			_reactions->markRead();
+		} else {
+			_flags |= MessageFlag::HasUnreadReaction;
+		}
 	}
 }
 
@@ -5590,6 +5605,12 @@ void HistoryItem::updateReactions(const MTPMessageReactions *reactions) {
 	const auto changed = changeReactions(reactions);
 	if (!changed) {
 		return;
+	}
+	const auto readLocally = reactions
+		&& isRegular()
+		&& Data::GhostReadReactionsLocal(_history, id, reactions);
+	if (readLocally && _reactions) {
+		_reactions->markRead();
 	}
 	const auto hasUnread = _reactions && _reactions->hasUnread();
 	if (hasUnread && !hadUnread) {

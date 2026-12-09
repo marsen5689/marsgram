@@ -46,6 +46,11 @@ struct SmartTabSettings {
 [[nodiscard]] bool SmartTabsEnabled(not_null<Main::Session*> session);
 void SetSmartTabsEnabled(not_null<Main::Session*> session, bool enabled);
 
+[[nodiscard]] bool SmartTabsIncludeArchive(not_null<Main::Session*> session);
+void SetSmartTabsIncludeArchive(
+	not_null<Main::Session*> session,
+	bool include);
+
 [[nodiscard]] std::vector<SmartTabSettings> SmartTabsList(
 	not_null<Main::Session*> session);
 void SetSmartTabsList(

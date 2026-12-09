@@ -3560,8 +3560,14 @@ void History::applyDialog(
 	applyDialogTopMessage(data.vtop_message().v);
 	setUnreadMark(data.is_unread_mark());
 	peer->setSpamMarked(data.is_spam());
-	unreadMentions().setCount(data.vunread_mentions_count().v);
-	unreadReactions().setCount(data.vunread_reactions_count().v);
+	unreadMentions().setCount(Data::GhostReadApplyToCount(
+		this,
+		Data::GhostReadContent::Mentions,
+		data.vunread_mentions_count().v));
+	unreadReactions().setCount(Data::GhostReadApplyToCount(
+		this,
+		Data::GhostReadContent::Reactions,
+		data.vunread_reactions_count().v));
 	const auto pollVotesCount = data.vunread_poll_votes_count().v;
 	setUnreadPollVotesCount(pollVotesCount);
 	unreadPollVotes().setCount(pollVotesCount);

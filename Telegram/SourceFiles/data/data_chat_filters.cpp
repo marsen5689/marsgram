@@ -892,6 +892,11 @@ void ChatFilters::saveOrder(
 }
 
 bool ChatFilters::archiveNeeded() const {
+	const auto session = &_owner->session();
+	if (SmartTabsIncludeArchive(session)
+		&& !ActiveSmartTabFilterIds(session).empty()) {
+		return true;
+	}
 	for (const auto &filter : _list) {
 		if (!(filter.flags() & ChatFilter::Flag::NoArchived)) {
 			return true;

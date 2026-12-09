@@ -7,10 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_smart_tabs.h"
 
+#include "apiwrap.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_chat_filters.h"
+#include "data/data_folder.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "dialogs/dialogs_main_list.h"
@@ -27,6 +29,7 @@ namespace {
 
 constexpr auto kEnabledPref = "smart_tabs_enabled"_cs;
 constexpr auto kListPref = "smart_tabs_list"_cs;
+constexpr auto kArchivePref = "smart_tabs_archive"_cs;
 constexpr auto kSerializeVersion = quint32(1);
 constexpr auto kFilterIdBase = FilterId(-1000);
 constexpr auto kCount = int(SmartTab::kCount);
@@ -37,6 +40,8 @@ public:
 
 	[[nodiscard]] bool enabled() const;
 	void setEnabled(bool enabled);
+	[[nodiscard]] bool includeArchive() const;
+	void setIncludeArchive(bool include);
 	[[nodiscard]] const std::vector<SmartTabSettings> &list() const;
 	void setList(std::vector<SmartTabSettings> list);
 	[[nodiscard]] const std::vector<FilterId> &activeIds() const;
@@ -45,10 +50,12 @@ public:
 private:
 	void refreshActiveIds();
 	void applyChanges();
+	void refreshHistories();
 	void refreshHistory(not_null<History*> history);
 
 	const not_null<Main::Session*> _session;
 	bool _enabled = true;
+	bool _includeArchive = true;
 	std::vector<SmartTabSettings> _list;
 	std::vector<FilterId> _activeIds;
 	rpl::event_stream<> _changes;
@@ -205,6 +212,7 @@ private:
 SmartTabsState::SmartTabsState(not_null<Main::Session*> session)
 : _session(session)
 , _enabled(session->local().readPref<bool>(kEnabledPref, true))
+, _includeArchive(session->local().readPref<bool>(kArchivePref, true))
 , _list(DeserializeList(session->local().readPref<QByteArray>(kListPref))) {
 	refreshActiveIds();
 
@@ -247,6 +255,24 @@ void SmartTabsState::setEnabled(bool enabled) {
 	_enabled = enabled;
 	_session->local().writePref<bool>(kEnabledPref, enabled);
 	applyChanges();
+}
+
+bool SmartTabsState::includeArchive() const {
+	return _includeArchive;
+}
+
+void SmartTabsState::setIncludeArchive(bool include) {
+	if (_includeArchive == include) {
+		return;
+	}
+	_includeArchive = include;
+	_session->local().writePref<bool>(kArchivePref, include);
+	if (!_activeIds.empty()) {
+		refreshHistories();
+		if (include) {
+			_session->api().requestMoreDialogsIfNeeded();
+		}
+	}
 }
 
 const std::vector<SmartTabSettings> &SmartTabsState::list() const {
@@ -300,15 +326,29 @@ void SmartTabsState::applyChanges() {
 		}
 	}
 	if (!_activeIds.empty()) {
-		auto histories = std::vector<not_null<History*>>();
-		for (const auto &row : data->chatsList()->indexed()->all()) {
+		refreshHistories();
+		if (_includeArchive) {
+			_session->api().requestMoreDialogsIfNeeded();
+		}
+	}
+}
+
+void SmartTabsState::refreshHistories() {
+	const auto data = &_session->data();
+	auto histories = std::vector<not_null<History*>>();
+	const auto collect = [&](not_null<Dialogs::MainList*> list) {
+		for (const auto &row : list->indexed()->all()) {
 			if (const auto history = row->entry()->asHistory()) {
 				histories.push_back(history);
 			}
 		}
-		for (const auto &history : histories) {
-			refreshHistory(history);
-		}
+	};
+	collect(data->chatsList());
+	if (const auto folder = data->folderLoaded(Folder::kId)) {
+		collect(folder->chatsList());
+	}
+	for (const auto &history : histories) {
+		refreshHistory(history);
 	}
 }
 
@@ -326,6 +366,16 @@ bool SmartTabsEnabled(not_null<Main::Session*> session) {
 
 void SetSmartTabsEnabled(not_null<Main::Session*> session, bool enabled) {
 	Lookup(session).setEnabled(enabled);
+}
+
+bool SmartTabsIncludeArchive(not_null<Main::Session*> session) {
+	return Lookup(session).includeArchive();
+}
+
+void SetSmartTabsIncludeArchive(
+		not_null<Main::Session*> session,
+		bool include) {
+	Lookup(session).setIncludeArchive(include);
 }
 
 std::vector<SmartTabSettings> SmartTabsList(
@@ -369,10 +419,15 @@ bool SmartTabContains(
 		FilterId id,
 		not_null<History*> history,
 		bool ignoreFolder) {
-	if (!IsSmartTabFilterId(id)
-		|| (!ignoreFolder
-			&& (!history->folderKnown() || history->folder()))) {
+	if (!IsSmartTabFilterId(id)) {
 		return false;
+	} else if (!ignoreFolder) {
+		if (!history->folderKnown()) {
+			return false;
+		} else if (history->folder()
+			&& !Lookup(&history->session()).includeArchive()) {
+			return false;
+		}
 	}
 	return Contains(SmartTab(kFilterIdBase - id), history);
 }

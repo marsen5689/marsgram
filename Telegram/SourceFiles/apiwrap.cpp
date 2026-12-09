@@ -1522,6 +1522,7 @@ void ApiWrap::markContentsRead(
 		QVector<MTPint>>();
 	markedIds.reserve(items.size());
 	for (const auto &item : items) {
+		Data::GhostReadContentsLocally(item);
 		if (!item->markContentsRead(true) || !item->isRegular()) {
 			continue;
 		} else if (!Data::ShouldSendReadReceipt(item->history()->peer)) {
@@ -1549,6 +1550,7 @@ void ApiWrap::markContentsRead(
 }
 
 void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
+	Data::GhostReadContentsLocally(item);
 	if (!item->markContentsRead(true) || !item->isRegular()) {
 		return;
 	} else if (!Data::ShouldSendReadReceipt(item->history()->peer)) {

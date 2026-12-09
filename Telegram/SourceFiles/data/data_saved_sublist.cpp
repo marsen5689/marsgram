@@ -738,7 +738,10 @@ void SavedSublist::applyMonoforumDialog(
 		}
 	}
 	setOutboxReadTill(data.vread_outbox_max_id().v);
-	unreadReactions().setCount(data.vunread_reactions_count().v);
+	unreadReactions().setCount(GhostReadApplyToCount(
+		this,
+		GhostReadContent::Reactions,
+		data.vunread_reactions_count().v));
 	setUnreadMark(data.is_unread_mark());
 	applyMaybeLast(topItem);
 

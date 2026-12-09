@@ -96,6 +96,16 @@ void SmartTabsBox(
 		Data::SetSmartTabsEnabled(session, toggled);
 	}, enabled->lifetime());
 
+	const auto archive = container->add(object_ptr<Ui::SettingsButton>(
+		container,
+		tr::lng_smart_tabs_archive(),
+		st::settingsButtonNoIcon));
+	archive->toggleOn(rpl::single(Data::SmartTabsIncludeArchive(session)));
+	archive->toggledChanges(
+	) | rpl::on_next([=](bool toggled) {
+		Data::SetSmartTabsIncludeArchive(session, toggled);
+	}, archive->lifetime());
+
 	Ui::AddSkip(container);
 	Ui::AddDivider(container);
 	Ui::AddSkip(container);

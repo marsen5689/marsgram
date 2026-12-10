@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/sticker_set_box.h"
 #include "boxes/stickers_box.h"
 #include "boxes/stickers_box.h"
+#include "chat_helpers/send_confirm_preview.h"
 #include "chat_helpers/stickers_list_footer.h"
 #include "chat_helpers/stickers_lottie.h"
 #include "core/application.h"
@@ -27,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_origin.h"
+#include "data/data_marsgram.h"
 #include "data/data_message_reactions.h"
 #include "data/data_peer_values.h"
 #include "data/data_session.h"
@@ -41,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session_settings.h"
 #include "media/clip/media_clip_reader.h"
 #include "menu/menu_send.h" // SendMenu::FillSendMenu
+#include "menu/menu_sticker_download.h"
 #include "storage/storage_account.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/tabbed_search.h"
@@ -52,6 +55,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_entity.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/cached_round_corners.h"
 #include "ui/painter.h"
@@ -289,6 +294,7 @@ StickersListWidget::StickersListWidget(
 , _section(Section::Stickers)
 , _isMasks(_mode == Mode::Masks)
 , _isEffects(_mode == Mode::MessageEffects)
+, _confirmPreview(descriptor.confirmPreview)
 , _excludeSetId(descriptor.excludeSetId)
 , _updateItemsTimer([=] { updateItems(); })
 , _updateSetsTimer([=] { updateSets(); })
@@ -3051,6 +3057,34 @@ void StickersListWidget::showStickerSetBox(
 	}
 }
 
+void StickersListWidget::fillStickerMenuActions(
+		const Ui::Menu::MenuCallback &addAction,
+		not_null<DocumentData*> document,
+		uint64 setId,
+		const SendMenu::Details &details,
+		Fn<void(Api::SendOptions)> send,
+		bool includeSend) {
+	const auto icons = &st().icons;
+	SendMenu::FillSendMenuActions(
+		addAction,
+		details,
+		SendMenu::DefaultCallback(_show, send),
+		icons,
+		includeSend);
+	const auto openSet = _features.openStickerSets
+		? crl::guard(this, [=, id = setId] {
+			showStickerSetBox(document, id);
+		})
+		: Fn<void()>();
+	FillStickerConfirmExtraActions(
+		addAction,
+		_show,
+		document,
+		openSet,
+		setId,
+		icons);
+}
+
 base::unique_qptr<Ui::PopupMenu> StickersListWidget::fillContextMenu(
 		const SendMenu::Details &details) {
 	auto selected = _selected;
@@ -3089,47 +3123,23 @@ base::unique_qptr<Ui::PopupMenu> StickersListWidget::fillContextMenu(
 				: messageSentAnimationInfo(section, index, document),
 		});
 	});
-	const auto icons = &st().icons;
 
 	// In case we're adding items after FillSendMenu we have
 	// to pass nullptr for showForEffect and attach selector later.
 	// Otherwise added items widths won't be respected in menu geometry.
-	SendMenu::FillSendMenu(
-		menu,
-		nullptr, // showForEffect
+	const auto addAction = Ui::Menu::CreateAddActionCallback(menu);
+	fillStickerMenuActions(
+		addAction,
+		document,
+		set.id,
 		details,
-		SendMenu::DefaultCallback(_show, send),
-		icons);
-
-	const auto show = _show;
-	const auto toggleFavedSticker = [=] {
-		Api::ToggleFavedSticker(
-			show,
-			document,
-			Data::FileOriginStickerSet(Data::Stickers::FavedSetId, 0));
-	};
-	const auto isFaved = document->owner().stickers().isFaved(document);
-	menu->addAction(
-		(isFaved
-			? tr::lng_faved_stickers_remove
-			: tr::lng_faved_stickers_add)(tr::now),
-		toggleFavedSticker,
-		isFaved ? &icons->menuUnfave : &icons->menuFave);
-
-	if (_features.openStickerSets) {
-		menu->addAction(tr::lng_context_pack_info(tr::now), [=, id = set.id] {
-			showStickerSetBox(document, id);
-		}, &icons->menuStickerSet);
-	}
-
-	if (const auto id = set.id; id == Data::Stickers::RecentSetId) {
-		menu->addAction(tr::lng_recent_stickers_remove(tr::now), [=] {
-			Api::ToggleRecentSticker(
-				document,
-				Data::FileOriginStickerSet(id, 0),
-				false);
-		}, &icons->menuRecentRemove);
-	}
+		send,
+		false);
+	Menu::AddDownloadStickerAction(
+		addAction,
+		_show,
+		document,
+		document->stickerSetOrigin());
 
 	SendMenu::AttachSendMenuEffect(
 		menu,
@@ -3333,6 +3343,63 @@ void StickersListWidget::mouseReleaseEvent(QMouseEvent *e) {
 			if (_features.openStickerSets
 				&& (e->modifiers() & Qt::ControlModifier)) {
 				showStickerSetBox(document, set.id);
+			} else if (_confirmPreview
+				&& Data::MarsgramFeatureEnabled(
+					&session(),
+					Data::MarsgramFeature::StickerConfirmPreview)) {
+				const auto details = _show->sendMenuDetails();
+				const auto setId = set.id;
+				const auto rect = stickerRect(
+					sticker->section,
+					sticker->index);
+				const auto size = ComputeStickerSize(
+					document,
+					boundingBoxSize());
+				const auto innerPos = QPoint(
+					(rect.width() - size.width()) / 2,
+					(rect.height() - size.height()) / 2);
+				const auto startGeometry = mapToGlobal(
+					QRect(rect.topLeft() + innerPos, size));
+				const auto send = crl::guard(this, [=](
+						Api::SendOptions options) {
+					_chosen.fire({
+						.document = document,
+						.options = options,
+						.messageSendingFrom = options.scheduled
+							? Ui::MessageSendingAnimationFrom()
+							: Ui::MessageSendingAnimationFrom{
+								.type = Ui::MessageSendingAnimationFrom::Type::Sticker,
+								.localId = session().data().nextLocalMessageId(),
+								.globalStartGeometry = startGeometry,
+							},
+					});
+				});
+				const auto shown = (details.type != SendMenu::Type::Disabled)
+					&& ShowSendConfirmPreview({
+						.show = _show,
+						.origin = document->stickerSetOrigin(),
+						.document = document,
+						.feature = Data::MarsgramFeature::StickerConfirmPreview,
+						.fillMenu = crl::guard(this, [=](
+								const Ui::Menu::MenuCallback &addAction) {
+							fillStickerMenuActions(
+								addAction,
+								document,
+								setId,
+								details,
+								send,
+								true);
+						}),
+						.quickSend = [=] { send({}); },
+						.onClosed = crl::guard(this, [=] {
+							setPreventAutoHide(false);
+						}),
+					});
+				if (shown) {
+					setPreventAutoHide(true);
+				} else {
+					send({});
+				}
 			} else {
 				_chosen.fire({
 					.document = document,

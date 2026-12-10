@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/qt/qt_key_modifiers.h"
 #include "base/const_string.h"
 #include "boxes/stickers_box.h"
+#include "chat_helpers/send_confirm_preview.h"
 #include "chat_helpers/stickers_list_footer.h"
 #include "core/click_handler_types.h"
 #include "data/stickers/data_custom_emoji.h"
@@ -18,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_origin.h"
+#include "data/data_marsgram.h"
 #include "data/data_photo.h"
 #include "data/data_photo_media.h"
 #include "data/data_session.h"
@@ -37,6 +39,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/image/image.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/painter.h"
@@ -109,6 +113,7 @@ GifsListWidget::GifsListWidget(
 	descriptor.paused)
 , _show(std::move(descriptor.show))
 , _chooseBeforeLoad(descriptor.chooseBeforeLoad)
+, _confirmPreview(descriptor.confirmPreview)
 , _api(&session().mtp())
 , _section(Section::Gifs)
 , _updateInlineItems([=] { updateInlineItems(); })
@@ -391,6 +396,64 @@ void GifsListWidget::mousePressEvent(QMouseEvent *e) {
 	_previewTimer.callOnce(QApplication::startDragTime());
 }
 
+void GifsListWidget::fillGifMenuActions(
+		const Ui::Menu::MenuCallback &addAction,
+		int selected,
+		const SendMenu::Details &details,
+		Fn<void(Api::SendOptions)> send,
+		bool includeSend) {
+	const auto item = _mosaic.maybeItemAt(selected);
+	if (!item) {
+		return;
+	}
+	const auto isInlineResult = !item->getPhoto()
+		&& !item->getDocument()
+		&& item->getResult();
+	const auto icons = &st().icons;
+	auto copyDetails = details;
+	if (isInlineResult) {
+		copyDetails.effectAllowed = false;
+	}
+
+	SendMenu::FillSendMenuActions(
+		addAction,
+		copyDetails,
+		SendMenu::DefaultCallback(_show, send),
+		icons,
+		includeSend);
+
+	if (!isInlineResult && _inlineQueryPeer) {
+		const auto document = item->getDocument();
+		addAction(
+			tr::lng_send_gif_with_caption(tr::now),
+			crl::guard(this, [=] {
+				const auto current = _mosaic.maybeItemAt(selected);
+				if (current && current->getDocument() == document) {
+					selectInlineResult(selected, {}, true, true);
+				} else if (document) {
+					_fileChosen.fire({
+						.document = document,
+						.needsCaption = true,
+					});
+				}
+			}),
+			&icons->menuGifCaption);
+	}
+
+	const auto document = item->getDocument()
+		? item->getDocument()
+		: item->getPreviewDocument();
+	if (document) {
+		auto callback = [&](
+				const QString &text,
+				Fn<void()> &&done,
+				const style::icon *icon) {
+			addAction(text, std::move(done), icon);
+		};
+		AddGifAction(std::move(callback), _show, document, icons);
+	}
+}
+
 base::unique_qptr<Ui::PopupMenu> GifsListWidget::fillContextMenu(
 		const SendMenu::Details &details) {
 	if (_selected < 0 || _pressed >= 0) {
@@ -403,10 +466,12 @@ base::unique_qptr<Ui::PopupMenu> GifsListWidget::fillContextMenu(
 		selectInlineResult(selected, options, true);
 	});
 	const auto item = _mosaic.maybeItemAt(_selected);
+	if (!item) {
+		return nullptr;
+	}
 	const auto isInlineResult = !item->getPhoto()
 		&& !item->getDocument()
 		&& item->getResult();
-	const auto icons = &st().icons;
 	auto copyDetails = details;
 	if (isInlineResult) {
 		// inline results don't have effects
@@ -416,36 +481,12 @@ base::unique_qptr<Ui::PopupMenu> GifsListWidget::fillContextMenu(
 	// In case we're adding items after FillSendMenu we have
 	// to pass nullptr for showForEffect and attach selector later.
 	// Otherwise added items widths won't be respected in menu geometry.
-	SendMenu::FillSendMenu(
-		menu,
-		nullptr, // showForMenu
+	fillGifMenuActions(
+		Ui::Menu::CreateAddActionCallback(menu),
+		selected,
 		copyDetails,
-		SendMenu::DefaultCallback(_show, send),
-		icons);
-
-	if (!isInlineResult && _inlineQueryPeer) {
-		menu->addAction(
-			tr::lng_send_gif_with_caption(tr::now),
-			crl::guard(this, [=] {
-				selectInlineResult(selected, {}, true, true);
-			}),
-			&icons->menuGifCaption);
-	}
-
-	if (const auto item = _mosaic.maybeItemAt(_selected)) {
-		const auto document = item->getDocument()
-			? item->getDocument() // Saved GIF.
-			: item->getPreviewDocument(); // Searched GIF.
-		if (document) {
-			auto callback = [&](
-					const QString &text,
-					Fn<void()> &&done,
-					const style::icon *icon) {
-				menu->addAction(text, std::move(done), icon);
-			};
-			AddGifAction(std::move(callback), _show, document, icons);
-		}
-	}
+		send,
+		false);
 
 	SendMenu::AttachSendMenuEffect(
 		menu,
@@ -475,6 +516,69 @@ void GifsListWidget::mouseReleaseEvent(QMouseEvent *e) {
 	}
 
 	if (dynamic_cast<InlineBots::Layout::SendClickHandler*>(activated.get())) {
+		const auto selected = _selected;
+		const auto item = _mosaic.maybeItemAt(selected);
+		if (item
+			&& _confirmPreview
+			&& !base::IsCtrlPressed()
+			&& Data::MarsgramFeatureEnabled(
+				&session(),
+				Data::MarsgramFeature::GifConfirmPreview)) {
+			const auto details = _show->sendMenuDetails();
+			const auto previewDocument = item->getPreviewDocument();
+			const auto previewPhoto = previewDocument
+				? nullptr
+				: item->getPreviewPhoto();
+			const auto savedDocument = item->getDocument();
+			const auto savedPhoto = item->getPhoto();
+			const auto savedResult = item->getResult();
+			const auto send = crl::guard(this, [=](Api::SendOptions options) {
+				const auto current = _mosaic.maybeItemAt(selected);
+				if (current
+					&& current->getDocument() == savedDocument
+					&& current->getPhoto() == savedPhoto
+					&& current->getResult() == savedResult) {
+					selectInlineResult(selected, options, true);
+				} else if (savedDocument) {
+					_fileChosen.fire({
+						.document = savedDocument,
+						.options = options,
+					});
+				} else if (savedPhoto) {
+					_photoChosen.fire({
+						.photo = savedPhoto,
+						.options = options,
+					});
+				}
+			});
+			const auto shown = (details.type != SendMenu::Type::Disabled)
+				&& ShowSendConfirmPreview({
+					.show = _show,
+					.origin = previewDocument
+						? Data::FileOriginSavedGifs()
+						: Data::FileOrigin(),
+					.document = previewDocument,
+					.photo = previewPhoto,
+					.feature = Data::MarsgramFeature::GifConfirmPreview,
+					.fillMenu = crl::guard(this, [=](
+							const Ui::Menu::MenuCallback &addAction) {
+						fillGifMenuActions(
+							addAction,
+							selected,
+							details,
+							send,
+							true);
+					}),
+					.quickSend = [=] { send({}); },
+					.onClosed = crl::guard(this, [=] {
+						setPreventAutoHide(false);
+					}),
+				});
+			if (shown) {
+				setPreventAutoHide(true);
+				return;
+			}
+		}
 		selectInlineResult(_selected, {});
 	} else {
 		ActivateClickHandler(window(), activated, {

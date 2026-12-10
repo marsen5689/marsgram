@@ -1545,13 +1545,6 @@ void Widget::setupRecentChatsBar() {
 		}
 	}, _recentChatsBar->lifetime());
 
-	controller()->activeChatValue(
-	) | rpl::on_next([=](Dialogs::Key key) {
-		if (const auto peer = key.peer()) {
-			_recentChatsBar->pushPeer(peer);
-		}
-	}, _recentChatsBar->lifetime());
-
 	_recentChatsBar->emptyValue(
 	) | rpl::on_next([=](bool) {
 		updateControlsGeometry();
@@ -1561,12 +1554,6 @@ void Widget::setupRecentChatsBar() {
 	) | rpl::skip(1) | rpl::on_next([=] {
 		updateControlsGeometry();
 	}, _recentChatsBar->lifetime());
-}
-
-void Widget::pushRecentPeer(not_null<PeerData*> peer) {
-	if (_recentChatsBar) {
-		_recentChatsBar->pushPeer(peer);
-	}
 }
 
 bool Widget::recentChatsBarShown() const {

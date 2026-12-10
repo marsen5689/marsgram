@@ -83,6 +83,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_item_rate_transcribe.h"
 #include "menu/menu_item_rate_transcribe_session.h"
 #include "menu/menu_send.h"
+#include "menu/menu_sticker_download.h"
 #include "menu/menu_timecode_action.h"
 #include "settings/sections/settings_premium.h"
 #include "spellcheck/spellcheck_types.h"
@@ -514,7 +515,19 @@ void AddDocumentActions(
 				Menu::RateTranscribeCallbackFactory(item)));
 		}
 	}
-	AddSaveDocumentAction(menu, item, document, list);
+	if (document->sticker()) {
+		if (item
+			&& !list->hasCopyMediaRestriction(item)
+			&& !ItemHasTtl(item)) {
+			Menu::AddDownloadStickerAction(
+				Ui::Menu::CreateAddActionCallback(menu),
+				controller->uiShow(),
+				document,
+				contextId);
+		}
+	} else {
+		AddSaveDocumentAction(menu, item, document, list);
+	}
 	AddCopyFilename(
 		menu,
 		document,

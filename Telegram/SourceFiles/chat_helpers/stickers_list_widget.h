@@ -35,6 +35,10 @@ class PathShiftGradient;
 class TabbedSearch;
 } // namespace Ui
 
+namespace Ui::Menu {
+struct MenuCallback;
+} // namespace Ui::Menu
+
 namespace Lottie {
 class Animation;
 class MultiPlayer;
@@ -89,6 +93,7 @@ struct StickersListDescriptor {
 	const style::EmojiPan *st = nullptr;
 	ComposeFeatures features;
 	uint64 excludeSetId = 0;
+	bool confirmPreview = false;
 };
 
 class StickersListWidget final : public TabbedSelector::Inner {
@@ -445,6 +450,13 @@ private:
 	void showStickerSetBox(
 		not_null<DocumentData*> document,
 		uint64 setId);
+	void fillStickerMenuActions(
+		const Ui::Menu::MenuCallback &addAction,
+		not_null<DocumentData*> document,
+		uint64 setId,
+		const SendMenu::Details &details,
+		Fn<void(Api::SendOptions)> send,
+		bool includeSend);
 
 	void cancelSetsSearch();
 	void showSearchResults();
@@ -526,6 +538,7 @@ private:
 	Section _section = Section::Stickers;
 	const bool _isMasks;
 	const bool _isEffects;
+	const bool _confirmPreview = false;
 	const uint64 _excludeSetId = 0;
 
 	base::Timer _updateItemsTimer;

@@ -91,6 +91,7 @@ private:
 	void removePeer(not_null<PeerData*> peer);
 	void clearUnpinned();
 	void hidePeer(PeerId peerId);
+	void saveHistory() const;
 	void itemsChanged();
 	void refreshEmpty();
 	void applyPhotoSize(int size);

@@ -105,6 +105,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_item_rate_transcribe.h"
 #include "menu/menu_item_rate_transcribe_session.h"
 #include "menu/menu_sponsored.h"
+#include "menu/menu_sticker_download.h"
 #include "menu/menu_timecode_action.h"
 #include "payments/payments_reaction_process.h"
 #include "tgw/tgw_log_box.h"
@@ -3199,11 +3200,19 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				item,
 				document,
 				controller);
-			HistoryView::AddSaveDocumentAction(
-				Ui::Menu::CreateAddActionCallback(_menu),
-				item,
-				document,
-				controller);
+			if (document->sticker()) {
+				Menu::AddDownloadStickerAction(
+					Ui::Menu::CreateAddActionCallback(_menu),
+					_controller->uiShow(),
+					document,
+					itemId);
+			} else {
+				HistoryView::AddSaveDocumentAction(
+					Ui::Menu::CreateAddActionCallback(_menu),
+					item,
+					document,
+					controller);
+			}
 			HistoryView::AddCopyFilename(
 				_menu,
 				document,
@@ -3689,10 +3698,13 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 								Api::ToggleFavedSticker(controller->uiShow(), document, itemId);
 							}, isFaved ? &st::menuIconUnfave : &st::menuIconFave);
 						}
-						if (!hasCopyMediaRestriction(item)) {
-							_menu->addAction(tr::lng_context_save_image(tr::now), base::fn_delayed(st::defaultDropdownMenu.menu.ripple.hideDuration, this, [=] {
-								saveDocumentToFile(itemId, document);
-							}), &st::menuIconDownload);
+						if (!hasCopyMediaRestriction(item)
+							&& !HistoryView::ItemHasTtl(item)) {
+							Menu::AddDownloadStickerAction(
+								Ui::Menu::CreateAddActionCallback(_menu),
+								_controller->uiShow(),
+								document,
+								itemId);
 						}
 					}
 				}

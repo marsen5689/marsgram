@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/sticker_set_box.h"
 #include "chat_helpers/compose/compose_show.h"
 #include "chat_helpers/message_field.h" // PrepareMentionTag.
+#include "chat_helpers/send_confirm_preview.h"
 #include "chat_helpers/stickers_lottie.h"
 #include "chat_helpers/tabbed_selector.h" // ChatHelpers::FileChosen.
 #include "core/application.h"
@@ -30,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_origin.h"
+#include "data/data_marsgram.h"
 #include "data/data_peer_values.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -45,6 +47,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/tooltip.h"
@@ -1716,6 +1719,68 @@ void FieldAutocomplete::Inner::mouseReleaseEvent(QMouseEvent *e) {
 		return;
 	} else if (_sel < 0 || _sel != pressed || _srows->empty()) {
 		return;
+	}
+	if (_sel < int(_srows->size())
+		&& !base::IsCtrlPressed()
+		&& Data::MarsgramFeatureEnabled(
+			&_show->session(),
+			Data::MarsgramFeature::StickerConfirmPreview)) {
+		const auto document = (*_srows)[_sel].document;
+		const auto details = _sendMenuDetails
+			? _sendMenuDetails()
+			: _show->sendMenuDetails();
+		if (details.type != SendMenu::Type::Disabled) {
+			const auto bounding = selectedRect(_sel);
+			auto contentRect = Rect(
+				ComputeStickerSize(document, stickerBoundingBox()));
+			contentRect.moveCenter(rect::center(bounding));
+			const auto startGeometry = mapToGlobal(contentRect);
+			const auto send = crl::guard(this, [=](Api::SendOptions options) {
+				_stickerChosen.fire({
+					document,
+					options,
+					options.scheduled
+						? Ui::MessageSendingAnimationFrom()
+						: Ui::MessageSendingAnimationFrom{
+							.type = Ui::MessageSendingAnimationFrom::Type::Sticker,
+							.localId = _show->session().data().nextLocalMessageId(),
+							.globalStartGeometry = startGeometry,
+						},
+				});
+			});
+			const auto show = _show;
+			const auto openSet = (document->sticker()
+					&& document->sticker()->set)
+				? Fn<void()>([=] {
+					show->showBox(Box<StickerSetBox>(
+						show,
+						document->sticker()->set,
+						document->sticker()->setType));
+				})
+				: Fn<void()>();
+			if (ShowSendConfirmPreview({
+				.show = show,
+				.origin = document->stickerSetOrigin(),
+				.document = document,
+				.feature = Data::MarsgramFeature::StickerConfirmPreview,
+				.fillMenu = [=](const Ui::Menu::MenuCallback &addAction) {
+					SendMenu::FillSendMenuActions(
+						addAction,
+						details,
+						SendMenu::DefaultCallback(show, send),
+						nullptr,
+						true);
+					FillStickerConfirmExtraActions(
+						addAction,
+						show,
+						document,
+						openSet);
+				},
+				.quickSend = [=] { send({}); },
+			})) {
+				return;
+			}
+		}
 	}
 	chooseSelected(FieldAutocomplete::ChooseMethod::ByClick);
 }

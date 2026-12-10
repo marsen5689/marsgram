@@ -47,6 +47,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/padding_wrap.h"
@@ -734,6 +736,63 @@ void AddAlternateSendAction(
 		silent ? &icons.menuSend : &icons.menuMute);
 }
 
+void FillSendMenuActions(
+		const Ui::Menu::MenuCallback &addAction,
+		Details details,
+		Fn<void(Action, Details)> action,
+		const style::ComposeIcons *iconsOverride,
+		bool includeSend) {
+	const auto type = details.type;
+	const auto sending = (type != Type::Disabled);
+	if (!sending || !action || type == Type::EditCommentPrice) {
+		return;
+	}
+	const auto &icons = iconsOverride
+		? *iconsOverride
+		: st::defaultComposeIcons;
+
+	if (includeSend) {
+		addAction(
+			tr::lng_send_button(tr::now),
+			[=] { action({ Api::SendOptions{} }, details); },
+			&icons.menuSend);
+	}
+	if (type != Type::Reminder) {
+		const auto defaults = Api::SendOptions{
+			.silent = details.silentByDefault,
+		};
+		const auto silent = defaults.sendSilent();
+		addAction(
+			silent
+				? tr::lng_shortcuts_just_send(tr::now)
+				: tr::lng_send_silent_message(tr::now),
+			[=] { action({ Api::SendOptions{ .silent = !silent } }, details); },
+			silent ? &icons.menuSend : &icons.menuMute);
+	}
+	if (type != Type::SilentOnly) {
+		addAction(
+			((type == Type::Reminder)
+				? tr::lng_reminder_message(tr::now)
+				: tr::lng_schedule_message(tr::now)),
+			[=] { action({ .type = ActionType::Schedule }, details); },
+			&icons.menuSchedule);
+	}
+	if (type == Type::ScheduledToUser) {
+		addAction(
+			tr::lng_scheduled_send_until_online(tr::now),
+			[=] { action(
+				{ Api::DefaultSendWhenOnlineOptions() },
+				details); },
+			&icons.menuWhenOnline);
+	}
+	if (details.replyToForward) {
+		addAction(
+			tr::lng_send_reply_to_forward(tr::now),
+			[=] { action({ .type = ActionType::ReplyToForward }, details); },
+			&icons.menuReply);
+	}
+}
+
 FillMenuResult FillSendMenu(
 		not_null<Ui::PopupMenu*> menu,
 		std::shared_ptr<ChatHelpers::Show> maybeShow,
@@ -764,35 +823,11 @@ FillMenuResult FillSendMenu(
 		? *iconsOverride
 		: st::defaultComposeIcons;
 
-	if (sending && type != Type::Reminder) {
-		AddAlternateSendAction(
-			menu,
-			icons,
-			details.silentByDefault,
-			[=](Api::SendOptions options) { action({ options }, details); });
-	}
-	if (sending && type != Type::SilentOnly) {
-		menu->addAction(
-			((type == Type::Reminder)
-				? tr::lng_reminder_message(tr::now)
-				: tr::lng_schedule_message(tr::now)),
-			[=] { action({ .type = ActionType::Schedule }, details); },
-			&icons.menuSchedule);
-	}
-	if (sending && type == Type::ScheduledToUser) {
-		menu->addAction(
-			tr::lng_scheduled_send_until_online(tr::now),
-			[=] { action(
-				{ Api::DefaultSendWhenOnlineOptions() },
-				details); },
-			&icons.menuWhenOnline);
-	}
-	if (sending && details.replyToForward) {
-		menu->addAction(
-			tr::lng_send_reply_to_forward(tr::now),
-			[=] { action({ .type = ActionType::ReplyToForward }, details); },
-			&icons.menuReply);
-	}
+	FillSendMenuActions(
+		Ui::Menu::CreateAddActionCallback(menu),
+		details,
+		action,
+		iconsOverride);
 
 	if ((type != Type::Disabled)
 		&& ((details.spoiler != SpoilerState::None)

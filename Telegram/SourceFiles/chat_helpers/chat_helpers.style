@@ -653,6 +653,8 @@ whoReadCloseBlurPadding: 5px;
 stickerIconMove: 400;
 stickerPreviewDuration: 150;
 stickerPreviewMin: 0.1;
+sendConfirmPreviewMargin: 20px;
+sendConfirmPreviewMinSize: 96px;
 stickerPanFirstAfterShortcutsSkip: 4px;
 stickersPhotoRowPadding: margins(0px, 12px, 0px, 12px);
 stickersPhotoButtonHeight: 36px;

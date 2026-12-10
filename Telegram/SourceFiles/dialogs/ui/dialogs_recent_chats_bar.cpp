@@ -37,6 +37,12 @@ constexpr auto kMaxCounter = 99;
 
 using Metrics = RecentChatsBar::Metrics;
 
+[[nodiscard]] bool ValidPeerId(PeerId peerId) {
+	return peerIsUser(peerId)
+		|| peerIsChat(peerId)
+		|| peerIsChannel(peerId);
+}
+
 // All the sizes in the style are given for the default userpic size,
 // for another one everything is scaled together with the userpic.
 [[nodiscard]] Metrics ComputeMetrics(int size) {
@@ -219,11 +225,18 @@ RecentChatsBar::RecentChatsBar(
 		applyPhotoSize(size);
 	}, lifetime());
 
+	auto cleanPinned = std::vector<PeerId>();
+	cleanPinned.reserve(_pinned.size());
 	for (const auto &peerId : _pinned) {
+		if (!ValidPeerId(peerId) || ranges::contains(cleanPinned, peerId)) {
+			continue;
+		}
+		cleanPinned.push_back(peerId);
 		const auto peer = _session->data().peer(peerId);
 		peer->loadUserpic();
 		_items.push_back({ peer, {} });
 	}
+	_pinned = std::move(cleanPinned);
 
 	using Feature = Data::MarsgramFeature;
 	Data::MarsgramFeatureValue(
@@ -242,17 +255,35 @@ RecentChatsBar::RecentChatsBar(
 		update();
 	}, lifetime());
 
-	const auto &recent = _session->recentPeers().list();
-	for (const auto &peer : ranges::views::reverse(recent)) {
-		addPeer(peer);
+	const auto appendUnpinned = [&](not_null<PeerData*> peer) {
+		if (int(_items.size()) - int(_pinned.size()) >= kMaxItems
+			|| hasPeer(peer)
+			|| ranges::contains(_hidden, peer->id)) {
+			return;
+		}
+		peer->loadUserpic();
+		_items.push_back({ peer, {} });
+	};
+	if (const auto saved = Data::RecentChatsHistory(_session)) {
+		for (const auto &peerId : *saved) {
+			if (ValidPeerId(peerId)) {
+				appendUnpinned(_session->data().peer(peerId));
+			}
+		}
+	} else {
+		for (const auto &peer : _session->recentPeers().list()) {
+			appendUnpinned(peer);
+		}
+		if (int(_items.size()) > int(_pinned.size())) {
+			saveHistory();
+		}
 	}
 	refreshEmpty();
 
-	_session->recentPeers().updates(
-	) | rpl::on_next([=] {
-		for (const auto &peer : ranges::views::reverse(_session->recentPeers().list())) {
-			addPeer(peer);
-		}
+	Data::RecentChatPushed(
+		_session
+	) | rpl::on_next([=](not_null<PeerData*> peer) {
+		pushPeer(peer);
 	}, lifetime());
 
 	_session->downloaderTaskFinished(
@@ -271,12 +302,18 @@ RecentChatsBar::RecentChatsBar(
 		update();
 	}, lifetime());
 
+	using PeerFlag = Data::PeerUpdate::Flag;
 	_session->changes().peerUpdates(
-		Data::PeerUpdate::Flag::Notifications
+		PeerFlag::Notifications
+		| PeerFlag::Photo
+		| PeerFlag::Name
 	) | rpl::filter([=](const Data::PeerUpdate &update) {
 		return hasPeer(update.peer);
-	}) | rpl::on_next([=] {
-		update();
+	}) | rpl::on_next([=](const Data::PeerUpdate &update) {
+		if (update.flags & PeerFlag::Photo) {
+			update.peer->loadUserpic();
+		}
+		this->update();
 	}, lifetime());
 }
 
@@ -322,8 +359,7 @@ void RecentChatsBar::pushPeer(not_null<PeerData*> peer) {
 
 // Pinned chats always occupy the start of the bar in the order they were
 // pinned, the rest follow sorted by the last use. Chats removed from the
-// bar stay hidden until they are opened again, so they are skipped here
-// when the bar is filled from the list of recent peers.
+// bar stay hidden until they are opened again.
 void RecentChatsBar::addPeer(not_null<PeerData*> peer) {
 	if (ranges::contains(_hidden, peer->id)) {
 		return;
@@ -332,15 +368,18 @@ void RecentChatsBar::addPeer(not_null<PeerData*> peer) {
 
 	if (!isPinned(peer)) {
 		const auto pinned = int(_pinned.size());
-		auto item = Item{ peer, {} };
 		const auto i = ranges::find(_items, peer, &Item::peer);
-		if (i != end(_items)) {
-			item = std::move(*i);
-			_items.erase(i);
-		} else if (int(_items.size()) - pinned >= kMaxItems) {
-			_items.pop_back();
+		if (i == end(_items) || (i != begin(_items) + pinned)) {
+			auto item = Item{ peer, {} };
+			if (i != end(_items)) {
+				item = std::move(*i);
+				_items.erase(i);
+			} else if (int(_items.size()) - pinned >= kMaxItems) {
+				_items.pop_back();
+			}
+			_items.insert(begin(_items) + pinned, std::move(item));
+			saveHistory();
 		}
-		_items.insert(begin(_items) + pinned, std::move(item));
 	}
 
 	refreshEmpty();
@@ -368,6 +407,7 @@ void RecentChatsBar::togglePinned(not_null<PeerData*> peer) {
 		_items.pop_back();
 	}
 	Data::SetRecentChatsPinned(_session, _pinned);
+	saveHistory();
 	itemsChanged();
 }
 
@@ -383,6 +423,7 @@ void RecentChatsBar::removePeer(not_null<PeerData*> peer) {
 	}
 	hidePeer(peer->id);
 	Data::SetRecentChatsHidden(_session, _hidden);
+	saveHistory();
 	itemsChanged();
 }
 
@@ -398,6 +439,7 @@ void RecentChatsBar::clearUnpinned() {
 	}
 	_items.erase(from, end(_items));
 	Data::SetRecentChatsHidden(_session, _hidden);
+	saveHistory();
 	itemsChanged();
 }
 
@@ -409,6 +451,19 @@ void RecentChatsBar::hidePeer(PeerId peerId) {
 	if (int(_hidden.size()) > kMaxHidden) {
 		_hidden.erase(begin(_hidden));
 	}
+}
+
+void RecentChatsBar::saveHistory() const {
+	auto history = std::vector<PeerId>();
+	const auto pinned = int(_pinned.size());
+	const auto count = std::min(int(_items.size()) - pinned, kMaxItems);
+	if (count > 0) {
+		history.reserve(count);
+		for (auto i = 0; i != count; ++i) {
+			history.push_back(_items[pinned + i].peer->id);
+		}
+	}
+	Data::SetRecentChatsHistory(_session, history);
 }
 
 void RecentChatsBar::itemsChanged() {

@@ -681,6 +681,20 @@ void BuildMessagesSection(SectionBuilder &builder) {
 		.icon = &st::menuIconTimer,
 		.keywords = { u"lastseen"_q, u"online"_q, u"seconds"_q, u"time"_q },
 	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::StickerConfirmPreview,
+		.id = u"marsgram/sticker_confirm_preview"_q,
+		.title = tr::lng_marsgram_sticker_confirm_preview(),
+		.icon = &st::menuIconStickers,
+		.keywords = { u"sticker"_q, u"preview"_q, u"confirm"_q, u"send"_q },
+	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::GifConfirmPreview,
+		.id = u"marsgram/gif_confirm_preview"_q,
+		.title = tr::lng_marsgram_gif_confirm_preview(),
+		.icon = &st::menuIconGif,
+		.keywords = { u"gif"_q, u"preview"_q, u"confirm"_q, u"send"_q },
+	});
 	builder.addButton({
 		.id = u"marsgram/multipanel"_q,
 		.title = tr::lng_marsgram_multipanel_title(),

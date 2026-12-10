@@ -35,6 +35,10 @@ class RoundButton;
 class TabbedSearch;
 } // namespace Ui
 
+namespace Ui::Menu {
+struct MenuCallback;
+} // namespace Ui::Menu
+
 namespace Window {
 class SessionController;
 } // namespace Window
@@ -65,6 +69,7 @@ struct GifsListDescriptor {
 	const style::EmojiPan *st = nullptr;
 	PeerData *inlineQueryPeer = nullptr;
 	bool chooseBeforeLoad = false;
+	bool confirmPreview = false;
 };
 
 class GifsListWidget final
@@ -172,6 +177,12 @@ private:
 	void deleteUnusedInlineLayouts();
 
 	int validateExistingInlineRows(const InlineResults &results);
+	void fillGifMenuActions(
+		const Ui::Menu::MenuCallback &addAction,
+		int selected,
+		const SendMenu::Details &details,
+		Fn<void(Api::SendOptions)> send,
+		bool includeSend);
 	void selectInlineResult(
 		int index,
 		Api::SendOptions options,
@@ -180,6 +191,7 @@ private:
 
 	const std::shared_ptr<Show> _show;
 	const bool _chooseBeforeLoad;
+	const bool _confirmPreview = false;
 	std::unique_ptr<Ui::TabbedSearch> _search;
 
 	MTP::Sender _api;

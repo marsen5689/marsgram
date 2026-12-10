@@ -25,6 +25,10 @@ class RpWidget;
 class Show;
 } // namespace Ui
 
+namespace Ui::Menu {
+struct MenuCallback;
+} // namespace Ui::Menu
+
 namespace Data {
 class Thread;
 } // namespace Data
@@ -66,6 +70,13 @@ void AddAlternateSendAction(
 	const style::ComposeIcons &icons,
 	std::optional<bool> silentByDefault,
 	Fn<void(Api::SendOptions)> send);
+
+void FillSendMenuActions(
+	const Ui::Menu::MenuCallback &addAction,
+	Details details,
+	Fn<void(Action, Details)> action,
+	const style::ComposeIcons *iconsOverride = nullptr,
+	bool includeSend = false);
 
 FillMenuResult FillSendMenu(
 	not_null<Ui::PopupMenu*> menu,

@@ -12,12 +12,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_toggling_media.h"
 #include "apiwrap.h"
 #include "base/event_filter.h"
+#include "base/qt/qt_key_modifiers.h"
 #include "base/timer.h"
 #include "base/unixtime.h"
 #include "boxes/premium_preview_box.h"
 #include "boxes/share_box.h"
 #include "boxes/sticker_creator_box.h"
 #include "chat_helpers/compose/compose_show.h"
+#include "chat_helpers/send_confirm_preview.h"
 #include "chat_helpers/stickers_list_widget.h"
 #include "chat_helpers/stickers_lottie.h"
 #include "chat_helpers/tabbed_panel.h"
@@ -28,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_origin.h"
+#include "data/data_marsgram.h"
 #include "data/data_peer_values.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -41,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/clip/media_clip_reader.h"
 #include "menu/menu_emoji_status.h"
 #include "menu/menu_send.h"
+#include "menu/menu_sticker_download.h"
 #include "mtproto/sender.h"
 #include "settings/sections/settings_premium.h"
 #include "storage/storage_account.h"
@@ -1706,6 +1710,40 @@ void StickerSetBox::Inner::mouseReleaseEvent(QMouseEvent *e) {
 	if (!document) {
 		return;
 	}
+	if (setType() == Data::StickersType::Stickers
+		&& !base::IsCtrlPressed()
+		&& Data::MarsgramFeatureEnabled(
+			_session,
+			Data::MarsgramFeature::StickerConfirmPreview)) {
+		const auto details = _show->sendMenuDetails();
+		if (details.type != SendMenu::Type::Disabled) {
+			const auto send = crl::guard(this, [=](Api::SendOptions options) {
+				chosen(index, document, options);
+			});
+			const auto show = _show;
+			if (ChatHelpers::ShowSendConfirmPreview({
+				.show = show,
+				.origin = document->stickerSetOrigin(),
+				.document = document,
+				.feature = Data::MarsgramFeature::StickerConfirmPreview,
+				.fillMenu = [=](const Ui::Menu::MenuCallback &addAction) {
+					SendMenu::FillSendMenuActions(
+						addAction,
+						details,
+						SendMenu::DefaultCallback(show, send),
+						nullptr,
+						true);
+					ChatHelpers::FillStickerConfirmExtraActions(
+						addAction,
+						show,
+						document);
+				},
+				.quickSend = [=] { send({}); },
+			})) {
+				return;
+			}
+		}
+	}
 	chosen(index, document, {});
 }
 
@@ -1757,8 +1795,9 @@ void StickerSetBox::Inner::contextMenuEvent(QContextMenuEvent *e) {
 		st::popupMenuWithIcons);
 	const auto details = _show->sendMenuDetails();
 	if (setType() == Data::StickersType::Emoji) {
+		const auto addAction = Ui::Menu::CreateAddActionCallback(_menu.get());
 		EmojiStatusMenu::AddSetAsStatusAction(
-			Ui::Menu::CreateAddActionCallback(_menu.get()),
+			addAction,
 			_show,
 			chosenDocument,
 			&st::menuIconEmoji);
@@ -1770,12 +1809,16 @@ void StickerSetBox::Inner::contextMenuEvent(QContextMenuEvent *e) {
 		}
 		if (!amSetCreator()) {
 			Api::AddAddToEmojiSetAction(
-				Ui::Menu::CreateAddActionCallback(_menu.get()),
+				addAction,
 				_show,
 				chosenDocument);
-		} else {
-			const auto addAction = Ui::Menu::CreateAddActionCallback(
-				_menu.get());
+		}
+		Menu::AddDownloadStickerAction(
+			addAction,
+			_show,
+			chosenDocument,
+			chosenDocument->stickerSetOrigin());
+		if (amSetCreator()) {
 			addAction({
 				.text = tr::lng_emoji_context_delete(tr::now),
 				.handler = [index, this, show = _show] {
@@ -1796,37 +1839,28 @@ void StickerSetBox::Inner::contextMenuEvent(QContextMenuEvent *e) {
 		// In case we're adding items after FillSendMenu we have
 		// to pass nullptr for showForEffect and attach selector later.
 		// Otherwise added items widths won't be respected in menu geometry.
-		SendMenu::FillSendMenu(
-			_menu.get(),
-			nullptr, // showForEffect
+		const auto addAction = Ui::Menu::CreateAddActionCallback(
+			_menu.get());
+		SendMenu::FillSendMenuActions(
+			addAction,
 			details,
 			SendMenu::DefaultCallback(_show, send));
-
-		const auto show = _show;
-		const auto toggleFavedSticker = [=] {
-			Api::ToggleFavedSticker(
-				show,
-				document,
-				Data::FileOriginStickerSet(Data::Stickers::FavedSetId, 0));
-		};
-		const auto isFaved = document->owner().stickers().isFaved(document);
-		_menu->addAction(
-			(isFaved
-				? tr::lng_faved_stickers_remove
-				: tr::lng_faved_stickers_add)(tr::now),
-			toggleFavedSticker,
-			(isFaved
-				? &st::menuIconUnfave
-				: &st::menuIconFave));
+		ChatHelpers::FillStickerConfirmExtraActions(
+			addAction,
+			_show,
+			document);
 		if (!amSetCreator()) {
 			Api::AddAddToStickerSetAction(
-				Ui::Menu::CreateAddActionCallback(_menu.get()),
+				addAction,
 				_show,
 				document);
 		}
+		Menu::AddDownloadStickerAction(
+			addAction,
+			_show,
+			document,
+			document->stickerSetOrigin());
 		if (amSetCreator()) {
-			const auto addAction = Ui::Menu::CreateAddActionCallback(
-				_menu.get());
 			addAction({
 				.text = tr::lng_stickers_context_delete(tr::now),
 				.handler = [index, this, show = _show] {
@@ -1844,6 +1878,12 @@ void StickerSetBox::Inner::contextMenuEvent(QContextMenuEvent *e) {
 			_show,
 			details,
 			SendMenu::DefaultCallback(_show, send));
+	} else {
+		Menu::AddDownloadStickerAction(
+			Ui::Menu::CreateAddActionCallback(_menu.get()),
+			_show,
+			chosenDocument,
+			chosenDocument->stickerSetOrigin());
 	}
 	if (_menu->empty()) {
 		_menu = nullptr;

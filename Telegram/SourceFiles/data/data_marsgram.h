@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+class PeerData;
+
 namespace Main {
 class Session;
 } // namespace Main
@@ -30,6 +32,8 @@ enum class MarsgramFeature : uchar {
 	ForeignChats,
 	RatingUsd,
 	CollectiblePrices,
+	StickerConfirmPreview,
+	GifConfirmPreview,
 
 	kCount,
 };
@@ -55,6 +59,14 @@ void SetRecentChatsPinned(
 void SetRecentChatsHidden(
 	not_null<Main::Session*> session,
 	const std::vector<PeerId> &list);
+[[nodiscard]] std::optional<std::vector<PeerId>> RecentChatsHistory(
+	not_null<Main::Session*> session);
+void SetRecentChatsHistory(
+	not_null<Main::Session*> session,
+	const std::vector<PeerId> &list);
+void PushRecentChat(not_null<PeerData*> peer);
+[[nodiscard]] rpl::producer<not_null<PeerData*>> RecentChatPushed(
+	not_null<Main::Session*> session);
 
 inline constexpr auto kRecentChatsPhotoSizeMin = 28;
 inline constexpr auto kRecentChatsPhotoSizeMax = 42;

@@ -475,18 +475,62 @@ void ScheduledWidget::setupComposeControls() {
 			messageToSend.textWithTags = data.caption;
 			sendExistingDocument(document, std::move(messageToSend));
 		});
+		if (data.options.scheduled) {
+			callback(data.options);
+			return;
+		}
 		controller()->show(
-			PrepareScheduleBox(this, _show, sendMenuDetails(), callback));
+			PrepareScheduleBox(
+				this,
+				_show,
+				sendMenuDetails(),
+				callback,
+				data.options));
 	}, lifetime());
 
 	_composeControls->photoChosen(
 	) | rpl::on_next([=](ChatHelpers::PhotoChosen chosen) {
-		sendExistingPhoto(chosen.photo);
+		if (chosen.options.scheduled) {
+			sendExistingPhoto(chosen.photo, chosen.options);
+		} else {
+			const auto photo = chosen.photo;
+			const auto callback = crl::guard(this, [=](
+					Api::SendOptions options) {
+				sendExistingPhoto(photo, options);
+			});
+			controller()->show(
+				PrepareScheduleBox(
+					this,
+					_show,
+					sendMenuDetails(),
+					callback,
+					chosen.options));
+		}
 	}, lifetime());
 
 	_composeControls->inlineResultChosen(
 	) | rpl::on_next([=](ChatHelpers::InlineChosen chosen) {
-		sendInlineResult(chosen.result, chosen.bot);
+		if (const auto error = chosen.result->getErrorOnSend(_history)) {
+			Data::ShowSendErrorToast(controller(), _history->peer, error);
+			return;
+		}
+		if (chosen.options.scheduled) {
+			sendInlineResult(chosen.result, chosen.bot, chosen.options);
+		} else {
+			const auto result = chosen.result;
+			const auto bot = chosen.bot;
+			const auto callback = crl::guard(this, [=](
+					Api::SendOptions options) {
+				sendInlineResult(result, bot, options);
+			});
+			controller()->show(
+				PrepareScheduleBox(
+					this,
+					_show,
+					sendMenuDetails(),
+					callback,
+					chosen.options));
+		}
 	}, lifetime());
 
 	_composeControls->jumpToItemRequests(

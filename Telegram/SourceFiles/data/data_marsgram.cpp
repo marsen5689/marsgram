@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_marsgram.h"
 
+#include "data/data_peer.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
 
@@ -16,6 +17,7 @@ namespace {
 constexpr auto kFeaturesCount = int(MarsgramFeature::kCount);
 constexpr auto kRecentPinnedPref = "marsgram_recent_pinned"_cs;
 constexpr auto kRecentHiddenPref = "marsgram_recent_hidden"_cs;
+constexpr auto kRecentHistoryPref = "marsgram_recent_history"_cs;
 constexpr auto kRecentPhotoSizePref = "marsgram_recent_photo_size"_cs;
 
 class MarsgramState final {
@@ -30,10 +32,14 @@ public:
 	void setRecentPhotoSize(int size);
 	[[nodiscard]] rpl::producer<int> recentPhotoSizeValue() const;
 
+	void pushRecentChat(not_null<PeerData*> peer);
+	[[nodiscard]] rpl::producer<not_null<PeerData*>> recentChatPushed() const;
+
 private:
 	const not_null<Main::Session*> _session;
 	std::array<rpl::variable<bool>, kFeaturesCount> _values;
 	rpl::variable<int> _recentPhotoSize = kRecentChatsPhotoSizeDefault;
+	rpl::event_stream<not_null<PeerData*>> _recentChatPushed;
 
 };
 
@@ -62,13 +68,19 @@ private:
 	case MarsgramFeature::RatingUsd: return "marsgram_rating_usd";
 	case MarsgramFeature::CollectiblePrices:
 		return "marsgram_collectible_prices";
+	case MarsgramFeature::StickerConfirmPreview:
+		return "marsgram_sticker_confirm_preview";
+	case MarsgramFeature::GifConfirmPreview:
+		return "marsgram_gif_confirm_preview";
 	case MarsgramFeature::kCount: break;
 	}
 	Unexpected("Feature in Data::PrefKey.");
 }
 
 [[nodiscard]] bool EnabledByDefault(MarsgramFeature feature) {
-	return (feature != MarsgramFeature::ForcedNotifySound);
+	return (feature != MarsgramFeature::ForcedNotifySound)
+		&& (feature != MarsgramFeature::StickerConfirmPreview)
+		&& (feature != MarsgramFeature::GifConfirmPreview);
 }
 
 [[nodiscard]] int ClampRecentPhotoSize(int size) {
@@ -153,9 +165,20 @@ rpl::producer<int> MarsgramState::recentPhotoSizeValue() const {
 	return _recentPhotoSize.value();
 }
 
-[[nodiscard]] QByteArray SerializePeerIds(const std::vector<PeerId> &list) {
+void MarsgramState::pushRecentChat(not_null<PeerData*> peer) {
+	_recentChatPushed.fire_copy(peer);
+}
+
+auto MarsgramState::recentChatPushed() const
+-> rpl::producer<not_null<PeerData*>> {
+	return _recentChatPushed.events();
+}
+
+[[nodiscard]] QByteArray SerializePeerIds(
+		const std::vector<PeerId> &list,
+		bool writeEmpty = false) {
 	auto result = QByteArray();
-	if (list.empty()) {
+	if (list.empty() && !writeEmpty) {
 		return result;
 	}
 	auto stream = QDataStream(&result, QIODevice::WriteOnly);
@@ -237,6 +260,33 @@ void SetRecentChatsHidden(
 	session->local().writePref<QByteArray>(
 		kRecentHiddenPref,
 		SerializePeerIds(list));
+}
+
+std::optional<std::vector<PeerId>> RecentChatsHistory(
+		not_null<Main::Session*> session) {
+	const auto raw = session->local().readPref<QByteArray>(
+		kRecentHistoryPref);
+	if (raw.isEmpty()) {
+		return std::nullopt;
+	}
+	return DeserializePeerIds(raw);
+}
+
+void SetRecentChatsHistory(
+		not_null<Main::Session*> session,
+		const std::vector<PeerId> &list) {
+	session->local().writePref<QByteArray>(
+		kRecentHistoryPref,
+		SerializePeerIds(list, true));
+}
+
+void PushRecentChat(not_null<PeerData*> peer) {
+	LookupMarsgram(&peer->session()).pushRecentChat(peer);
+}
+
+rpl::producer<not_null<PeerData*>> RecentChatPushed(
+		not_null<Main::Session*> session) {
+	return LookupMarsgram(session).recentChatPushed();
 }
 
 int RecentChatsPhotoSize(not_null<Main::Session*> session) {

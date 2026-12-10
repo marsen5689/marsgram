@@ -60,10 +60,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_scheduled_section.h"
 #include "history/view/history_view_service_message.h"
 #include "history/history_drag_area.h"
+#include "history/history_item.h"
 #include "history/history_item_helpers.h" // GetErrorForSending.
 #include "history/history_widget.h"
 #include "info/profile/info_profile_bot_widget_page.h"
 #include "info/info_memento.h"
+#include "info/info_section_widget.h"
 #include "inline_bots/inline_bot_layout_item.h"
 #include "lang/lang_cloud_manager.h"
 #include "lang/lang_keys.h"
@@ -130,6 +132,40 @@ void ClearBotStartToken(PeerData *peer) {
 		return (origin->id.peer != peerId);
 	}
 	return true;
+}
+
+[[nodiscard]] PeerData *RecentPeerForSection(Window::SectionWidget *section) {
+	if (!section || dynamic_cast<Info::SectionWidget*>(section)) {
+		return nullptr;
+	}
+	if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(section)) {
+		const auto id = chat->id();
+		if (id.repliesRootId
+			&& !id.history->peer->forumTopicFor(id.repliesRootId)) {
+			if (const auto root = id.history->owner().message(
+					id.history->peer,
+					id.repliesRootId)) {
+				if (const auto channel = root->discussionPostOriginalSender()) {
+					return channel;
+				}
+			}
+		}
+		return id.sublist
+			? id.sublist->owningHistory()->peer.get()
+			: id.history->peer.get();
+	}
+	return section->activeChat().key.peer();
+}
+
+void PushRecentChat(
+		const Window::SeparateId &windowId,
+		PeerData *peer,
+		const Window::SectionShow &params = {}) {
+	if (peer
+		&& (windowId.type != Window::SeparateType::SharedMedia)
+		&& (params.activation != anim::activation::background)) {
+		Data::PushRecentChat(peer);
+	}
 }
 
 base::options::toggle ForceComposeSearchOneColumn({
@@ -1674,6 +1710,10 @@ void MainWidget::showHistory(
 					_controller->window().hideSettingsAndLayer();
 					_splitPanes[i]->widget->setInnerFocus();
 				}
+				PushRecentChat(
+					windowId(),
+					RecentPeerForSection(_splitPanes[i]->widget.data()),
+					params);
 				return;
 			}
 		}
@@ -1688,6 +1728,10 @@ void MainWidget::showHistory(
 					_mainSection->setInnerFocus();
 				}
 			}
+			PushRecentChat(
+				windowId(),
+				RecentPeerForSection(_mainSection.data()),
+				params);
 			return;
 		}
 	}
@@ -1721,6 +1765,10 @@ void MainWidget::showHistory(
 				_controller->window().hideSettingsAndLayer();
 				_splitPanes[splitIndex]->widget->setInnerFocus();
 			}
+			PushRecentChat(
+				windowId(),
+				RecentPeerForSection(_splitPanes[splitIndex]->widget.data()),
+				params);
 			return;
 		}
 		const auto primary = primaryThread();
@@ -1751,9 +1799,7 @@ void MainWidget::showHistory(
 				_controller->window().hideSettingsAndLayer();
 				_splitPanes[targetIndex]->widget->setInnerFocus();
 			}
-			if (_dialogs) {
-				_dialogs->pushRecentPeer(history->peer);
-			}
+			PushRecentChat(windowId(), history->peer, params);
 			return;
 		}
 	}
@@ -1970,6 +2016,7 @@ void MainWidget::showHistory(
 	auto noPeer = !_history->peer();
 	auto onlyDialogs = noPeer && isOneColumn();
 	_mainSection.destroy();
+	PushRecentChat(windowId(), _history->peer(), params);
 
 	updateMainSectionShown();
 	updateControlsGeometry();
@@ -2068,6 +2115,10 @@ void MainWidget::showMessage(
 					_controller->window().hideSettingsAndLayer();
 					_splitPanes[i]->widget->setInnerFocus();
 				}
+				PushRecentChat(
+					windowId(),
+					RecentPeerForSection(_splitPanes[i]->widget.data()),
+					params);
 				return;
 			}
 		}
@@ -2082,6 +2133,10 @@ void MainWidget::showMessage(
 					_controller->window().activate();
 					_controller->window().hideSettingsAndLayer();
 				}
+				PushRecentChat(
+					windowId(),
+					RecentPeerForSection(_mainSection.data()),
+					params);
 				return;
 			}
 		} else if (_history->peer() == item->history()->peer) {
@@ -2286,6 +2341,10 @@ void MainWidget::showSection(
 						_controller->window().hideSettingsAndLayer();
 						_splitPanes[i]->widget->setInnerFocus();
 					}
+					PushRecentChat(
+						windowId(),
+						RecentPeerForSection(_splitPanes[i]->widget.data()),
+						params);
 					return;
 				}
 			}
@@ -2317,9 +2376,11 @@ void MainWidget::showSection(
 						_controller->window().hideSettingsAndLayer();
 						_splitPanes[targetIndex]->widget->setInnerFocus();
 					}
-					if (_dialogs) {
-						_dialogs->pushRecentPeer(chatThread->peer());
-					}
+					PushRecentChat(
+						windowId(),
+						RecentPeerForSection(
+							_splitPanes[targetIndex]->widget.data()),
+						params);
 					return;
 				}
 			}
@@ -2338,6 +2399,10 @@ void MainWidget::showSection(
 		if (const auto entry = _mainSection->activeChat(); entry.key) {
 			_controller->setActiveChatEntry(entry);
 		}
+		PushRecentChat(
+			windowId(),
+			RecentPeerForSection(_mainSection.data()),
+			params);
 		return;
 	//
 	// Now third section handles only its own showSection() requests.
@@ -2575,6 +2640,10 @@ void MainWidget::showNewSection(
 		if (const auto entry = _mainSection->activeChat(); entry.key) {
 			_controller->setActiveChatEntry(entry);
 		}
+		PushRecentChat(
+			windowId(),
+			RecentPeerForSection(_mainSection.data()),
+			params);
 		updateMainSectionShown();
 
 		// Depends on SessionController::activeChatEntry
@@ -4306,6 +4375,7 @@ void MainWidget::openInSplitPane(
 			_controller->window().activate();
 			_controller->window().hideSettingsAndLayer();
 			setInnerFocus();
+			PushRecentChat(windowId(), peer);
 		}
 		return;
 	}
@@ -4322,6 +4392,7 @@ void MainWidget::openInSplitPane(
 		_controller->window().activate();
 		_controller->window().hideSettingsAndLayer();
 		_splitPanes[existingIndex]->widget->setInnerFocus();
+		PushRecentChat(windowId(), peer);
 		return;
 	}
 
@@ -4361,9 +4432,7 @@ void MainWidget::openInSplitPane(
 		_controller->window().activate();
 		_controller->window().hideSettingsAndLayer();
 		_splitPanes[targetIndex]->widget->setInnerFocus();
-		if (_dialogs) {
-			_dialogs->pushRecentPeer(peer);
-		}
+		PushRecentChat(windowId(), peer);
 		return;
 	}
 
@@ -4411,9 +4480,7 @@ void MainWidget::openInSplitPane(
 	if (splitPaneVisible(newIndex)) {
 		_splitPanes[newIndex - 1]->widget->setInnerFocus();
 	}
-	if (_dialogs) {
-		_dialogs->pushRecentPeer(peer);
-	}
+	PushRecentChat(windowId(), peer);
 }
 
 void MainWidget::closeSplitPane(int paneIndex, bool force) {

@@ -143,7 +143,6 @@ public:
 	[[nodiscard]] RowDescriptor resolveChatPrevious(RowDescriptor from = {}) const;
 	void updateHasFocus(not_null<QWidget*> focused);
 	void toggleFiltersMenu(bool value);
-	void pushRecentPeer(not_null<PeerData*> peer);
 
 	// Float player interface.
 	bool floatPlayerHandleWheelEvent(QEvent *e) override;

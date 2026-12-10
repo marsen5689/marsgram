@@ -634,6 +634,8 @@ PRIVATE
     chat_helpers/message_field.h
     chat_helpers/rich_paste_toast.cpp
     chat_helpers/rich_paste_toast.h
+    chat_helpers/send_confirm_preview.cpp
+    chat_helpers/send_confirm_preview.h
     chat_helpers/share_message_phrase_factory.cpp
     chat_helpers/share_message_phrase_factory.h
     chat_helpers/spellchecker_common.cpp
@@ -1880,6 +1882,8 @@ PRIVATE
     menu/menu_send.h
     menu/menu_sponsored.cpp
     menu/menu_sponsored.h
+    menu/menu_sticker_download.cpp
+    menu/menu_sticker_download.h
     menu/menu_ttl_validator.cpp
     menu/menu_ttl_validator.h
     mtproto/config_loader.cpp

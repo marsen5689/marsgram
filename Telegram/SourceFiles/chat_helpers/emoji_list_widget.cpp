@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session_settings.h"
 #include "mainwidget.h"
 #include "menu/menu_emoji_status.h"
+#include "menu/menu_sticker_download.h"
 #include "settings/sections/settings_premium.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/tabbed_search.h"
@@ -2082,6 +2083,11 @@ void EmojiListWidget::fillRecentMenu(
 				crl::guard(this, [=] { displaySet(document); }),
 				&st().icons.menuEmojiViewPack);
 		}
+		Menu::AddDownloadStickerAction(
+			addAction,
+			_show,
+			document,
+			document->stickerSetOrigin());
 	} else if (recent && emoji) {
 		addAction(tr::lng_emoji_copy(tr::now), [=] {
 			const auto text = emoji->text();

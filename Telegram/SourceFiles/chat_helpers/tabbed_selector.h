@@ -450,6 +450,7 @@ protected:
 
 	void showBoxPreventHide(object_ptr<Ui::BoxContent> box);
 	void preventHideWithBox(base::weak_qptr<Ui::BoxContent> weak);
+	void setPreventAutoHide(bool prevent);
 
 	void paintEmptySearchResults(
 		Painter &p,

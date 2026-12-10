@@ -689,6 +689,7 @@ TabbedSelector::Tab TabbedSelector::createTab(SelectorTab type, int index) {
 				.st = &_st,
 				.features = _features,
 				.excludeSetId = _excludeStickerSetId,
+				.confirmPreview = full(),
 			});
 		}
 		case SelectorTab::Gifs: {
@@ -704,6 +705,7 @@ TabbedSelector::Tab TabbedSelector::createTab(SelectorTab type, int index) {
 						? session().user().get()
 						: nullptr,
 					.chooseBeforeLoad = story,
+					.confirmPreview = full(),
 				});
 		}
 		case SelectorTab::Masks: {
@@ -823,6 +825,7 @@ rpl::producer<> TabbedSelector::checkForHide() const {
 	auto never = rpl::never<>();
 	return rpl::merge(
 		hasStickersTab() ? stickers()->checkForHide() : never,
+		hasGifsTab() ? gifs()->checkForHide() : never,
 		hasMasksTab() ? masks()->checkForHide() : never,
 		hasEmojiTab() ? emoji()->checkForHide() : never);
 }
@@ -1076,6 +1079,7 @@ void TabbedSelector::refreshStickers() {
 
 bool TabbedSelector::preventAutoHide() const {
 	return (hasStickersTab() && stickers()->preventAutoHide())
+		|| (hasGifsTab() && gifs()->preventAutoHide())
 		|| (hasMasksTab() && masks()->preventAutoHide())
 		|| (hasEmojiTab() && emoji()->preventAutoHide())
 		|| hasMenu();
@@ -1631,6 +1635,15 @@ void TabbedSelector::Inner::preventHideWithBox(
 			_preventHideWithBox = false;
 			_checkForHide.fire({});
 		});
+	}
+}
+
+void TabbedSelector::Inner::setPreventAutoHide(bool prevent) {
+	if (_preventHideWithBox != prevent) {
+		_preventHideWithBox = prevent;
+		if (!prevent) {
+			_checkForHide.fire({});
+		}
 	}
 }
 

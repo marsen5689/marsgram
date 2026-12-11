@@ -569,7 +569,7 @@ void GifsListWidget::mouseReleaseEvent(QMouseEvent *e) {
 							send,
 							true);
 					}),
-					.quickSend = [=] { send({}); },
+					.quickSend = [=] { send(Api::SendOptions()); },
 					.onClosed = crl::guard(this, [=] {
 						setPreventAutoHide(false);
 					}),

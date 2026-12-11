@@ -1738,7 +1738,7 @@ void StickerSetBox::Inner::mouseReleaseEvent(QMouseEvent *e) {
 						show,
 						document);
 				},
-				.quickSend = [=] { send({}); },
+				.quickSend = [=] { send(Api::SendOptions()); },
 			})) {
 				return;
 			}

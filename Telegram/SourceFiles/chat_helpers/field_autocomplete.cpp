@@ -1776,7 +1776,7 @@ void FieldAutocomplete::Inner::mouseReleaseEvent(QMouseEvent *e) {
 						document,
 						openSet);
 				},
-				.quickSend = [=] { send({}); },
+				.quickSend = [=] { send(Api::SendOptions()); },
 			})) {
 				return;
 			}

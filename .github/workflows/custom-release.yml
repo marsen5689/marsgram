@@ -195,7 +195,12 @@ jobs:
 
       - name: Prepare incremental build.
         if: steps.libraries.outputs.fresh != 'true'
-        run: python %TBUILD%\%REPO_NAME%\.github\scripts\restore_mtimes.py %TBUILD%\%REPO_NAME% %TBUILD%\%REPO_NAME%\out
+        run: |
+          python %TBUILD%\%REPO_NAME%\.github\scripts\restore_mtimes.py %TBUILD%\%REPO_NAME% %TBUILD%\%REPO_NAME%\out
+          if errorlevel 1 exit /b 1
+          rem Each incremental link adds to the cached Telegram.pdb until it
+          rem hits the size limit (LNK1140), so the linker starts a new one.
+          for %%f in (Release\Telegram.pdb Release\Telegram.ilk Telegram\Release\Telegram.pdb Telegram\Release\Telegram.ilk) do if exist "%TBUILD%\%REPO_NAME%\out\%%f" del /Q "%TBUILD%\%REPO_NAME%\out\%%f"
 
       - name: Telegram Desktop build.
         id: telegram

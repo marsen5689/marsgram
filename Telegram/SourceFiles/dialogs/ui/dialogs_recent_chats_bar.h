@@ -28,11 +28,16 @@ class PopupMenu;
 
 namespace Dialogs {
 
+Ui::RpWidget *CreateFavoritesDock(
+	not_null<Ui::RpWidget*> parent,
+	not_null<Window::SessionController*> controller);
+
 class RecentChatsBar final : public Ui::RpWidget, public Ui::AbstractTooltipShower {
 public:
 	RecentChatsBar(
 		QWidget *parent,
-		not_null<Window::SessionController*> controller);
+		not_null<Window::SessionController*> controller,
+		bool favorites = false);
 	~RecentChatsBar() override;
 
 	struct Metrics {
@@ -51,6 +56,7 @@ public:
 	};
 
 	void pushPeer(not_null<PeerData*> peer);
+	[[nodiscard]] int preferredWidth() const { return contentWidth(); }
 
 	[[nodiscard]] bool empty() const {
 		return _empty.current();
@@ -93,6 +99,7 @@ private:
 	void hidePeer(PeerId peerId);
 	void saveHistory() const;
 	void itemsChanged();
+	void rebuildVisible();
 	void refreshEmpty();
 	void applyPhotoSize(int size);
 	[[nodiscard]] int photoTop() const;
@@ -106,6 +113,9 @@ private:
 	const not_null<Main::Session*> _session;
 
 	Metrics _metrics;
+	const bool _favorites = false;
+	bool _names = false;
+	std::vector<int> _visible;
 	std::vector<Item> _items;
 	std::vector<PeerId> _pinned;
 	std::vector<PeerId> _hidden;

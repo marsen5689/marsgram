@@ -34,10 +34,16 @@ enum class MarsgramFeature : uchar {
 	CollectiblePrices,
 	StickerConfirmPreview,
 	GifConfirmPreview,
+	FavoritesBar,
+	RecentBottom,
+	RecentNames,
+	RecentExcludeFavorites,
+	RecentRemember,
 
 	kCount,
 };
 
+[[nodiscard]] QString MarsgramFeatureKey(MarsgramFeature feature);
 [[nodiscard]] bool MarsgramFeatureEnabled(
 	not_null<Main::Session*> session,
 	MarsgramFeature feature);
@@ -48,6 +54,14 @@ void SetMarsgramFeatureEnabled(
 [[nodiscard]] rpl::producer<bool> MarsgramFeatureValue(
 	not_null<Main::Session*> session,
 	MarsgramFeature feature);
+
+[[nodiscard]] int RecentLimit(not_null<Main::Session*> session);
+void SetRecentLimit(not_null<Main::Session*> session, int limit);
+[[nodiscard]] rpl::producer<int> RecentLimitValue(not_null<Main::Session*> session);
+[[nodiscard]] std::vector<PeerId> FavoriteChats(not_null<Main::Session*> session);
+void SetFavoriteChats(not_null<Main::Session*> session, std::vector<PeerId> ids);
+void ToggleFavoriteChat(not_null<PeerData*> peer);
+[[nodiscard]] rpl::producer<> FavoriteChatsChanged(not_null<Main::Session*> session);
 
 [[nodiscard]] std::vector<PeerId> RecentChatsPinned(
 	not_null<Main::Session*> session);

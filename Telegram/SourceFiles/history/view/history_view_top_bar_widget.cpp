@@ -23,6 +23,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat.h"
 #include "data/data_folder.h"
 #include "data/data_forum.h"
+#include "data/data_marsgram.h"
+#include "data/data_marsgram_layout.h"
 #include "data/data_forum_topic.h"
 #include "data/data_group_call.h" // GroupCall::input.
 #include "data/data_peer_values.h"
@@ -127,6 +129,8 @@ TopBarWidget::TopBarWidget(
 , _back(this, st::historyTopBarBack)
 , _cancelChoose(this, st::topBarCloseChoose)
 , _call(this, st::topBarCall)
+, _videoCall(this, st::topBarMarsgramVideo)
+, _openSplit(this, st::topBarMarsgramSplit)
 , _groupCall(this, st::topBarGroupCall)
 , _search(this, st::topBarSearch)
 , _infoToggle(this, st::topBarInfo)
@@ -153,6 +157,27 @@ TopBarWidget::TopBarWidget(
 	_delete->setWidthChangedCallback([=] { updateControlsGeometry(); });
 	_clear->setClickedCallback([=] { _clearSelection.fire({}); });
 	_call->setClickedCallback([=] { call({}); });
+	_videoCall->setClickedCallback([=] { call({ .video = true }); });
+	_openSplit->setClickedCallback([=] {
+		Window::ShowChooseRecipientBox(
+			_controller,
+			crl::guard(_controller, [controller = _controller](
+					not_null<Data::Thread*> thread) {
+				controller->openInSplitPane(thread);
+				return true;
+			}),
+			tr::lng_marsgram_open_split());
+	});
+	Data::MarsgramLayoutChanges(&session()) | rpl::on_next([=] {
+		updateControlsVisibility();
+		update();
+	}, lifetime());
+	Data::MarsgramFeatureValue(
+		&session(),
+		Data::MarsgramFeature::MultiChat
+	) | rpl::on_next([=] {
+		updateControlsVisibility();
+	}, lifetime());
 	_call->setAcceptBoth(true, true);
 	_call->addClickHandler([=](Qt::MouseButton button) {
 		if (button == Qt::RightButton) {
@@ -269,6 +294,8 @@ TopBarWidget::TopBarWidget(
 
 	setCursor(style::cur_pointer);
 	_call->setAccessibleName(tr::lng_profile_action_short_call(tr::now));
+	_videoCall->setAccessibleName(tr::lng_call_start_video(tr::now));
+	_openSplit->setAccessibleName(tr::lng_marsgram_open_split(tr::now));
 	_groupCall->setAccessibleName(tr::lng_group_call_title(tr::now));
 	_search->setAccessibleName(tr::lng_shortcuts_search(tr::now));
 	_infoToggle->setAccessibleName(tr::lng_settings_section_info(tr::now));
@@ -1193,7 +1220,10 @@ void TopBarWidget::updateSearchVisibility() {
 			&& !pinnedInSavedMessages)
 		|| (_activeChat.section == Section::SavedSublist
 			&& _activeChat.key.sublist());
-	_search->setVisible(searchAllowedMode && !_chooseForReportReason);
+	_search->setVisible(searchAllowedMode
+		&& !_chooseForReportReason
+		&& Data::MarsgramOrderFor(&session(), Data::MarsgramLayout::Header)
+			.shown(u"search"_q));
 }
 
 void TopBarWidget::updateInfoButtonVisibility() {
@@ -1370,19 +1400,22 @@ void TopBarWidget::updateControlsGeometry() {
 	} else {
 		_rightTaken += _menuToggle->width() + st::topBarSkip;
 	}
-	_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
-	if (!_infoToggle->isHidden()) {
-		_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
-		_rightTaken += _infoToggle->width();
-	}
-	if (!_call->isHidden() || !_groupCall->isHidden()) {
-		_call->moveToRight(_rightTaken, otherButtonsTop);
-		_groupCall->moveToRight(_rightTaken, otherButtonsTop);
-		_rightTaken += _call->width();
-	}
-	_search->moveToRight(_rightTaken, otherButtonsTop);
-	if (!_search->isHidden()) {
-		_rightTaken += _search->width() + st::topBarCallSkip;
+	const auto order = Data::MarsgramOrderFor(
+		&session(),
+		Data::MarsgramLayout::Header);
+	for (auto i = order.keys.size(); i > 0; --i) {
+		const auto &key = order.keys.at(i - 1);
+		const auto button = (key == u"info"_q) ? _infoToggle.data()
+			: (key == u"call"_q) ? _call.data()
+			: (key == u"group"_q) ? _groupCall.data()
+			: (key == u"video"_q) ? _videoCall.data()
+			: (key == u"split"_q) ? _openSplit.data()
+			: _search.data();
+		if (!button->isHidden()) {
+			button->moveToRight(_rightTaken, otherButtonsTop);
+			_rightTaken += button->width()
+				+ ((button == _search.data()) ? st::topBarCallSkip : 0);
+		}
 	}
 
 	updateMembersShowArea();
@@ -1497,7 +1530,11 @@ void TopBarWidget::updateControlsVisibility() {
 		&& !_chooseForReportReason
 		&& (_narrowRatio < 1.
 			|| (rootChatsListBar() && _activeChat.key.folder())));
+	const auto order = Data::MarsgramOrderFor(
+		&session(),
+		Data::MarsgramLayout::Header);
 	_infoToggle->setVisible(hasInfo
+		&& order.shown(u"info"_q)
 		&& !isOneColumn
 		&& !_splitPane
 		&& _controller->canShowThirdSection()
@@ -1514,8 +1551,23 @@ void TopBarWidget::updateControlsVisibility() {
 		return false;
 	}();
 	_call->setVisible(historyMode
+		&& order.shown(u"call"_q)
 		&& callsEnabled
 		&& !_chooseForReportReason);
+	_videoCall->setVisible(historyMode
+		&& order.shown(u"video"_q)
+		&& callsEnabled
+		&& !_chooseForReportReason);
+	_openSplit->setVisible(order.shown(u"split"_q)
+		&& (historyMode || topic)
+		&& _activeChat.key.thread()
+		&& !_splitPane
+		&& !_chooseForReportReason
+		&& _controller->isPrimary()
+		&& !_controller->embedded()
+		&& Data::MarsgramFeatureEnabled(
+			&session(),
+			Data::MarsgramFeature::MultiChat));
 	const auto groupCallsEnabled = [&] {
 		if (const auto peer = _activeChat.key.peer()) {
 			if (!peer->isUser() && peer->canManageGroupCall()) {
@@ -1528,6 +1580,7 @@ void TopBarWidget::updateControlsVisibility() {
 		return false;
 	}();
 	_groupCall->setVisible(historyMode
+		&& order.shown(u"group"_q)
 		&& groupCallsEnabled
 		&& !_chooseForReportReason);
 

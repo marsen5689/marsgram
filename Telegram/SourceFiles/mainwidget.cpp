@@ -42,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_game.h"
 #include "data/data_histories.h"
 #include "data/data_marsgram.h"
+#include "dialogs/ui/dialogs_recent_chats_bar.h"
 #include "data/data_peer_values.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
@@ -3005,6 +3006,12 @@ void MainWidget::orderWidgets() {
 		_connecting->raise();
 	}
 	floatPlayerRaiseAll();
+	if (!_favoritesDock && isPrimary() && !_controller->embedded()) {
+		_favoritesDock = Dialogs::CreateFavoritesDock(this, _controller);
+	}
+	if (_favoritesDock) {
+		_favoritesDock->raise();
+	}
 	_playerPlaylist->raise();
 	if (_player) {
 		_player->entity()->raiseDropdowns();

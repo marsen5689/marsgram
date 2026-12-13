@@ -10,6 +10,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/filters/smart_tabs_box.h"
 #include "boxes/peer_list_box.h"
 #include "boxes/peer_list_controllers.h"
+#include "core/application.h"
+#include "core/file_utilities.h"
+#include "core/marsgram_settings.h"
 #include "core/marsgram_updater.h"
 #include "data/data_forced_notify.h"
 #include "data/data_ghost_read.h"
@@ -19,22 +22,29 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_smart_tabs.h"
 #include "history/history.h"
 #include "history/view/history_view_multipanel_bar.h"
+#include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "mainwindow.h"
 #include "settings/sections/settings_main.h"
+#include "settings/sections/settings_marsgram_layout.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common_session.h"
 #include "storage/localstorage.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/continuous_sliders.h"
+#include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_session_controller.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+
+#include <QtCore/QFile>
+#include <QtCore/QSaveFile>
 
 namespace Settings {
 namespace {
@@ -321,11 +331,16 @@ void SetupForcedNotifyList(
 
 void SetupRecentChatsSize(
 		not_null<Ui::VerticalLayout*> container,
-		not_null<Window::SessionController*> window) {
+		not_null<Window::SessionController*> window,
+		bool count = false) {
 	const auto session = &window->session();
-	const auto min = Data::kRecentChatsPhotoSizeMin;
-	const auto max = Data::kRecentChatsPhotoSizeMax;
-	const auto percent = [](int size) {
+	const auto min = count ? 1 : Data::kRecentChatsPhotoSizeMin;
+	const auto max = count ? 100 : Data::kRecentChatsPhotoSizeMax;
+	const auto title = count ? tr::lng_marsgram_recent_limit : tr::lng_marsgram_recent_size;
+	const auto percent = [=](int size) {
+		if (count) {
+			return QString::number(size);
+		}
 		const auto value = (size * 100.) / Data::kRecentChatsPhotoSizeDefault;
 		return QString::number(int(base::SafeRound(value))) + '%';
 	};
@@ -333,7 +348,7 @@ void SetupRecentChatsSize(
 	container->add(
 		object_ptr<Ui::FlatLabel>(
 			container,
-			tr::lng_marsgram_recent_size(),
+			title(),
 			st::boxLabel),
 		st::settingsScalePadding);
 	auto sliderWithLabel = MakeSliderWithLabel(
@@ -348,16 +363,24 @@ void SetupRecentChatsSize(
 	container->add(
 		std::move(sliderWithLabel.widget),
 		st::settingsScalePadding);
-	slider->setAccessibleName(tr::lng_marsgram_recent_size(tr::now));
-	label->setText(percent(Data::RecentChatsPhotoSize(session)));
+	slider->setAccessibleName(title(tr::now));
+	(count ? Data::RecentLimitValue(session) : Data::RecentChatsPhotoSizeValue(session)
+	) | rpl::on_next([=](int size) {
+		label->setText(percent(size));
+		slider->setValue((size - min) / float64(max - min));
+	}, slider->lifetime());
 
 	slider->setPseudoDiscrete(
 		max - min + 1,
 		[=](int index) { return min + index; },
-		Data::RecentChatsPhotoSize(session),
+		count ? Data::RecentLimit(session) : Data::RecentChatsPhotoSize(session),
 		[=](int size) {
 			label->setText(percent(size));
-			Data::SetRecentChatsPhotoSize(session, size);
+			if (count) {
+				Data::SetRecentLimit(session, size);
+			} else {
+				Data::SetRecentChatsPhotoSize(session, size);
+			}
 		});
 }
 
@@ -383,11 +406,18 @@ Ui::SettingsButton *AddFeatureToggle(
 	return button;
 }
 
+[[nodiscard]] rpl::producer<> MarsgramRefresh() {
+	return rpl::single(rpl::empty) | rpl::then(Core::MarsgramSettingsChanges());
+}
+
 void BuildGhostReadSection(SectionBuilder &builder) {
 	const auto controller = builder.controller();
 	const auto session = builder.session();
-	const auto shown = std::make_shared<rpl::variable<bool>>(
-		Data::GhostReadEnabled(session));
+	const auto enabledValue = [=] {
+		return MarsgramRefresh() | rpl::map([=] {
+			return Data::GhostReadEnabled(session);
+		}) | rpl::distinct_until_changed();
+	};
 
 	builder.addSkip();
 	builder.addSubsectionTitle({
@@ -400,14 +430,13 @@ void BuildGhostReadSection(SectionBuilder &builder) {
 		.id = u"marsgram/ghost_read_enabled"_q,
 		.title = tr::lng_settings_ghost_read_enable(),
 		.icon = { &st::menuIconStealth },
-		.toggled = rpl::single(Data::GhostReadEnabled(session)),
+		.toggled = enabledValue(),
 		.keywords = { u"read"_q, u"ghost"_q, u"receipts"_q },
 	});
 	if (enabled) {
 		enabled->toggledChanges(
 		) | rpl::on_next([=](bool toggled) {
 			Data::SetGhostReadEnabled(session, toggled);
-			*shown = toggled;
 		}, enabled->lifetime());
 	}
 
@@ -416,7 +445,9 @@ void BuildGhostReadSection(SectionBuilder &builder) {
 			.id = u"marsgram/ghost_read_on_action"_q,
 			.title = tr::lng_settings_ghost_read_on_action(),
 			.icon = { &st::menuIconShowInChat },
-			.toggled = rpl::single(Data::GhostReadOnAction(session)),
+			.toggled = MarsgramRefresh() | rpl::map([=] {
+				return Data::GhostReadOnAction(session);
+			}) | rpl::distinct_until_changed(),
 			.keywords = { u"read"_q, u"action"_q },
 		});
 		if (onAction) {
@@ -442,7 +473,7 @@ void BuildGhostReadSection(SectionBuilder &builder) {
 			},
 			.keywords = { u"read"_q, u"exceptions"_q },
 		});
-	}, shown->value());
+	}, enabledValue());
 
 	builder.addSkip();
 	builder.addDividerText(tr::lng_settings_ghost_read_about());
@@ -534,6 +565,22 @@ void BuildChatsListSection(SectionBuilder &builder) {
 	});
 
 	AddFeatureToggle(builder, {
+		.feature = Feature::FavoritesBar,
+		.id = u"marsgram/favorites"_q,
+		.title = tr::lng_marsgram_favorites(),
+		.icon = &st::menuIconFave,
+		.keywords = { u"favorites"_q },
+	});
+	builder.addButton({
+		.id = u"marsgram/labels"_q,
+		.title = tr::lng_marsgram_labels(),
+		.icon = { &st::menuIconTagFilter },
+		.onClick = [=] {
+			controller->show(Box(ChatLabelsBox, controller, nullptr));
+		},
+		.keywords = { u"tags"_q, u"color"_q },
+	});
+	AddFeatureToggle(builder, {
 		.feature = Feature::RecentChatsBar,
 		.id = u"marsgram/recent_chats"_q,
 		.title = tr::lng_marsgram_recent_chats(),
@@ -546,19 +593,50 @@ void BuildChatsListSection(SectionBuilder &builder) {
 		.title = tr::lng_marsgram_recent_badges(),
 		.icon = &st::menuIconMarkUnread,
 		.keywords = { u"recent"_q, u"badges"_q, u"unread"_q },
-		.shown = Data::MarsgramFeatureValue(
-			session,
-			Feature::RecentChatsBar),
+	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::RecentNames,
+		.id = u"marsgram/recent_names"_q,
+		.title = tr::lng_marsgram_recent_names(),
+		.icon = &st::menuIconCaptionShow,
+	});
+	builder.add([](const WidgetContext &ctx) {
+		SetupRecentChatsSize(ctx.container, ctx.controller);
+		return SectionBuilder::WidgetToAdd{};
+	}, [] {
+		return SearchEntry{
+			.id = u"marsgram/recent_size"_q,
+			.title = tr::lng_marsgram_recent_size(tr::now),
+			.keywords = { u"recent"_q, u"size"_q, u"userpic"_q },
+		};
 	});
 	builder.scope([&] {
+		AddFeatureToggle(builder, {
+			.feature = Feature::RecentBottom,
+			.id = u"marsgram/recent_bottom"_q,
+			.title = tr::lng_marsgram_recent_bottom(),
+			.icon = &st::menuIconBelow,
+		});
+		AddFeatureToggle(builder, {
+			.feature = Feature::RecentExcludeFavorites,
+			.id = u"marsgram/recent_exclude"_q,
+			.title = tr::lng_marsgram_recent_exclude(),
+			.icon = &st::menuIconUnfave,
+		});
+		AddFeatureToggle(builder, {
+			.feature = Feature::RecentRemember,
+			.id = u"marsgram/recent_remember"_q,
+			.title = tr::lng_marsgram_recent_remember(),
+			.icon = &st::menuIconTimer,
+		});
 		builder.add([](const WidgetContext &ctx) {
-			SetupRecentChatsSize(ctx.container, ctx.controller);
+			SetupRecentChatsSize(ctx.container, ctx.controller, true);
 			return SectionBuilder::WidgetToAdd{};
 		}, [] {
 			return SearchEntry{
-				.id = u"marsgram/recent_size"_q,
-				.title = tr::lng_marsgram_recent_size(tr::now),
-				.keywords = { u"recent"_q, u"size"_q, u"userpic"_q },
+				.id = u"marsgram/recent_limit"_q,
+				.title = tr::lng_marsgram_recent_limit(tr::now),
+				.keywords = { u"recent"_q, u"limit"_q },
 			};
 		});
 	}, Data::MarsgramFeatureValue(session, Feature::RecentChatsBar));
@@ -711,6 +789,198 @@ void BuildMessagesSection(SectionBuilder &builder) {
 	builder.addDividerText(tr::lng_marsgram_messages_about());
 }
 
+void BuildLayoutSection(SectionBuilder &builder) {
+	using Layout = Data::MarsgramLayout;
+	const auto controller = builder.controller();
+	const auto session = builder.session();
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"marsgram/layout"_q,
+		.title = tr::lng_marsgram_layout_title(),
+		.keywords = { u"layout"_q, u"order"_q, u"customize"_q },
+	});
+	const auto add = [&](
+			Layout layout,
+			QString id,
+			const tr::phrase<> &title,
+			const style::icon &icon) {
+		const auto text = title(tr::now);
+		builder.addButton({
+			.id = u"marsgram/layout/"_q + id,
+			.title = title(),
+			.icon = { &icon },
+			.onClick = [=] {
+				controller->show(Box(MarsgramLayoutBox, session, layout, text));
+			},
+			.keywords = { id, u"menu"_q, u"order"_q },
+		});
+	};
+	add(Layout::Message, u"message"_q,
+		tr::lng_marsgram_layout_message, st::menuIconChatBubble);
+	add(Layout::Chat, u"chat"_q,
+		tr::lng_marsgram_layout_chat, st::menuIconChats);
+	add(Layout::Header, u"header"_q,
+		tr::lng_marsgram_layout_header, st::menuIconAbove);
+	add(Layout::MainMenu, u"main"_q,
+		tr::lng_marsgram_layout_main, st::menuIconToMainMenu);
+	builder.addSkip();
+	builder.addDividerText(tr::lng_marsgram_layout_about());
+}
+
+[[nodiscard]] QString BackupFilter() {
+	return tr::lng_marsgram_backup_file(tr::now) + u" (*.mrsgrm)"_q;
+}
+
+void ExportSettings(not_null<Window::SessionController*> controller) {
+	FileDialog::GetWritePath(
+		Core::App().getFileDialogParent(),
+		tr::lng_marsgram_backup_export(tr::now),
+		BackupFilter(),
+		Core::MarsgramBackupName(),
+		crl::guard(controller, [=](QString &&path) {
+			if (path.isEmpty()) {
+				return;
+			}
+			const auto bytes = Core::ExportMarsgramSettings(&controller->session());
+			auto file = QSaveFile(path);
+			const auto saved = file.open(QIODevice::WriteOnly)
+				&& file.write(bytes) == bytes.size()
+				&& file.commit();
+			controller->showToast(saved
+				? tr::lng_marsgram_backup_saved(tr::now)
+				: tr::lng_marsgram_backup_error(tr::now));
+		}));
+}
+
+void ImportSettings(not_null<Window::SessionController*> controller) {
+	FileDialog::GetOpenPath(
+		Core::App().getFileDialogParent(),
+		tr::lng_marsgram_backup_import(tr::now),
+		BackupFilter(),
+		crl::guard(controller, [=](FileDialog::OpenResult &&result) {
+			auto bytes = std::move(result.remoteContent);
+			if (bytes.isEmpty()) {
+				if (result.paths.isEmpty()) {
+					return;
+				}
+				auto file = QFile(result.paths.front());
+				if (file.open(QIODevice::ReadOnly)) {
+					bytes = file.read(Core::kMarsgramBackupLimit + 1);
+				}
+			}
+			if (!Core::ValidMarsgramBackup(bytes)) {
+				controller->showToast(tr::lng_marsgram_backup_invalid(tr::now));
+				return;
+			}
+			const auto shared = Core::MarsgramSettingsShared();
+			controller->show(Ui::MakeConfirmBox({
+				.text = shared
+					? tr::lng_marsgram_backup_confirm_all()
+					: tr::lng_marsgram_backup_confirm(),
+				.confirmed = crl::guard(controller, [=](Fn<void()> close) {
+					close();
+					if (shared != Core::MarsgramSettingsShared()) {
+						return;
+					}
+					Core::ImportMarsgramSettings(&controller->session(), bytes);
+					controller->showToast(tr::lng_marsgram_backup_restored(tr::now));
+				}),
+				.confirmText = tr::lng_marsgram_backup_restore(),
+			}));
+		}));
+}
+
+void BuildBackupSection(SectionBuilder &builder) {
+	const auto controller = builder.controller();
+	const auto session = builder.session();
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"marsgram/backup"_q,
+		.title = tr::lng_marsgram_backup_title(),
+		.keywords = { u"backup"_q, u"mrsgrm"_q },
+	});
+	const auto status = [](Fn<bool()> enabled) {
+		return MarsgramRefresh() | rpl::map([=] {
+			return enabled()
+				? tr::lng_settings_cloud_password_on(tr::now)
+				: tr::lng_settings_cloud_password_off(tr::now);
+		}) | rpl::distinct_until_changed();
+	};
+	builder.addButton({
+		.id = u"marsgram/backup_share"_q,
+		.title = tr::lng_marsgram_backup_share(),
+		.icon = { &st::menuIconShare },
+		.label = status([] { return Core::MarsgramSettingsShared(); }),
+		.onClick = [=] {
+			if (Core::MarsgramSettingsShared()) {
+				Core::SetMarsgramSettingsShared(session, false);
+				return;
+			}
+			controller->show(Ui::MakeConfirmBox({
+				.text = tr::lng_marsgram_backup_share_confirm(),
+				.confirmed = crl::guard(controller, [=](Fn<void()> close) {
+					close();
+					Core::SetMarsgramSettingsShared(session, true);
+				}),
+			}));
+		},
+	});
+	builder.addButton({
+		.id = u"marsgram/backup_weekly"_q,
+		.title = tr::lng_marsgram_backup_weekly(),
+		.icon = { &st::menuIconSavedMessages },
+		.label = status([=] { return Core::MarsgramWeeklyBackup(session); }),
+		.onClick = [=] {
+			if (Core::MarsgramWeeklyBackup(session)) {
+				Core::SetMarsgramWeeklyBackup(session, false);
+				return;
+			}
+			controller->show(Ui::MakeConfirmBox({
+				.text = tr::lng_marsgram_backup_weekly_confirm(),
+				.confirmed = crl::guard(controller, [=](Fn<void()> close) {
+					close();
+					Core::SetMarsgramWeeklyBackup(session, true);
+				}),
+			}));
+		},
+	});
+	builder.addButton({
+		.id = u"marsgram/backup_now"_q,
+		.title = tr::lng_marsgram_backup_now(),
+		.icon = { &st::menuIconSaveImage },
+		.onClick = [=] {
+			Core::BackupMarsgramNow(session, crl::guard(controller, [=](bool ok) {
+				controller->showToast(ok
+					? tr::lng_marsgram_backup_sent(tr::now)
+					: tr::lng_marsgram_backup_error(tr::now));
+			}));
+		},
+	});
+	builder.addButton({
+		.id = u"marsgram/backup_export"_q,
+		.title = tr::lng_marsgram_backup_export(),
+		.icon = { &st::menuIconExport },
+		.onClick = [=] { ExportSettings(controller); },
+	});
+	builder.addButton({
+		.id = u"marsgram/backup_import"_q,
+		.title = tr::lng_marsgram_backup_import(),
+		.icon = { &st::menuIconRestore },
+		.onClick = [=] { ImportSettings(controller); },
+	});
+	builder.addSkip();
+	builder.addDividerText(MarsgramRefresh() | rpl::map([=] {
+		const auto last = Core::MarsgramLastBackup(session);
+		const auto about = tr::lng_marsgram_backup_about(tr::now);
+		return last.isValid()
+			? tr::lng_marsgram_backup_last(
+				tr::now,
+				lt_date,
+				QLocale().toString(last, QLocale::ShortFormat)) + u"\n\n"_q + about
+			: about;
+	}));
+}
+
 void BuildUpdatesSection(SectionBuilder &builder) {
 	using State = Core::MarsgramUpdateState;
 	using Type = State::Type;
@@ -795,18 +1065,85 @@ void BuildUpdatesSection(SectionBuilder &builder) {
 		: tr::lng_marsgram_updates_about_local());
 }
 
+void BuildSearchableSettings(SectionBuilder &builder) {
+	struct Group {
+		void (*build)(SectionBuilder &);
+		const tr::phrase<> *description;
+	};
+	const auto groups = std::array{
+		Group{ BuildGhostReadSection, &tr::lng_settings_ghost_read_about },
+		Group{ BuildNotificationsSection, &tr::lng_marsgram_notify_about },
+		Group{ BuildChatsListSection, &tr::lng_marsgram_chats_about },
+		Group{ BuildLayoutSection, &tr::lng_marsgram_layout_about },
+		Group{ BuildMessagesSection, &tr::lng_marsgram_messages_about },
+		Group{ BuildBackupSection, &tr::lng_marsgram_backup_about },
+		Group{ BuildUpdatesSection, &tr::lng_marsgram_updates_about_local },
+	};
+	const auto container = builder.container();
+	if (!container) {
+		for (const auto &group : groups) {
+			group.build(builder);
+		}
+		return;
+	}
+	const auto field = container->add(object_ptr<Ui::InputField>(
+		container,
+		st::defaultInputField,
+		tr::lng_marsgram_search()), st::boxRowPadding);
+	field->cancelled() | rpl::on_next([=] {
+		field->setText(QString());
+	}, field->lifetime());
+	const auto hits = container->lifetime().make_state<rpl::variable<QStringList>>();
+	auto index = QMap<QString, QString>();
+	for (const auto &group : groups) {
+		auto entries = std::vector<SearchEntry>();
+		auto search = SectionBuilder(SearchContext{
+			.sectionId = Marsgram::Id(),
+			.session = builder.session(),
+			.entries = &entries,
+		});
+		group.build(search);
+		const auto id = entries.front().id;
+		auto text = Lang::MarsgramSearchText((*group.description)(tr::now));
+		for (const auto &entry : entries) {
+			text += ' ' + Lang::MarsgramSearchText(entry.title)
+				+ ' ' + entry.keywords.join(' ');
+		}
+		index.insert(id, text.toCaseFolded());
+		builder.scope([&] {
+			group.build(builder);
+		}, hits->value() | rpl::map([=](const QStringList &ids) {
+			return field->getLastText().trimmed().isEmpty() || ids.contains(id);
+		}) | rpl::distinct_until_changed());
+	}
+	builder.scope([&] {
+		builder.addDividerText(tr::lng_search_messages_none());
+	}, hits->value() | rpl::map([=](const QStringList &ids) {
+		return ids.isEmpty() && !field->getLastText().trimmed().isEmpty();
+	}) | rpl::distinct_until_changed());
+	rpl::single(rpl::empty) | rpl::then(
+		field->changes()
+	) | rpl::on_next([=] {
+		const auto words = field->getLastText().simplified().toCaseFolded()
+			.split(' ', Qt::SkipEmptyParts);
+		auto matched = QStringList();
+		for (auto i = index.cbegin(); i != index.cend(); ++i) {
+			if (ranges::all_of(words, [&](const QString &word) {
+				return i.value().contains(word);
+			})) {
+				matched.push_back(i.key());
+			}
+		}
+		*hits = std::move(matched);
+	}, field->lifetime());
+}
+
 const auto kMeta = BuildHelper({
 	.id = Marsgram::Id(),
 	.parentId = MainId(),
 	.title = &tr::lng_marsgram_title,
 	.icon = &st::menuIconExperimental,
-}, [](SectionBuilder &builder) {
-	BuildGhostReadSection(builder);
-	BuildNotificationsSection(builder);
-	BuildChatsListSection(builder);
-	BuildMessagesSection(builder);
-	BuildUpdatesSection(builder);
-});
+}, BuildSearchableSettings);
 
 const SectionBuildMethod kMarsgramSection = kMeta.build;
 

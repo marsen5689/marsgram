@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_marsgram.h"
 
+#include "core/marsgram_settings.h"
 #include "data/data_peer.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
@@ -19,10 +20,14 @@ constexpr auto kRecentPinnedPref = "marsgram_recent_pinned"_cs;
 constexpr auto kRecentHiddenPref = "marsgram_recent_hidden"_cs;
 constexpr auto kRecentHistoryPref = "marsgram_recent_history"_cs;
 constexpr auto kRecentPhotoSizePref = "marsgram_recent_photo_size"_cs;
+constexpr auto kFavorites = "marsgram_favorites"_cs;
+constexpr auto kRecentLimit = "marsgram_recent_limit"_cs;
 
 class MarsgramState final {
 public:
 	explicit MarsgramState(not_null<Main::Session*> session);
+	rpl::variable<int> limit = 20;
+	rpl::event_stream<> favoritesChanged;
 
 	[[nodiscard]] bool enabled(MarsgramFeature feature) const;
 	void setEnabled(MarsgramFeature feature, bool enabled);
@@ -72,6 +77,11 @@ private:
 		return "marsgram_sticker_confirm_preview";
 	case MarsgramFeature::GifConfirmPreview:
 		return "marsgram_gif_confirm_preview";
+	case MarsgramFeature::FavoritesBar: return "marsgram_favorites_bar";
+	case MarsgramFeature::RecentBottom: return "marsgram_recent_bottom";
+	case MarsgramFeature::RecentNames: return "marsgram_recent_names";
+	case MarsgramFeature::RecentExcludeFavorites: return "marsgram_recent_exclude";
+	case MarsgramFeature::RecentRemember: return "marsgram_recent_remember";
 	case MarsgramFeature::kCount: break;
 	}
 	Unexpected("Feature in Data::PrefKey.");
@@ -79,6 +89,9 @@ private:
 
 [[nodiscard]] bool EnabledByDefault(MarsgramFeature feature) {
 	return (feature != MarsgramFeature::ForcedNotifySound)
+		&& (feature != MarsgramFeature::RecentBottom)
+		&& (feature != MarsgramFeature::RecentNames)
+		&& (feature != MarsgramFeature::RecentExcludeFavorites)
 		&& (feature != MarsgramFeature::StickerConfirmPreview)
 		&& (feature != MarsgramFeature::GifConfirmPreview);
 }
@@ -116,6 +129,7 @@ private:
 
 MarsgramState::MarsgramState(not_null<Main::Session*> session)
 : _session(session) {
+	limit = std::clamp(session->local().readPref<int>(kRecentLimit, 20), 1, 100);
 	for (auto i = 0; i != kFeaturesCount; ++i) {
 		const auto feature = MarsgramFeature(i);
 		_values[i] = session->local().readPref<bool>(
@@ -140,6 +154,7 @@ void MarsgramState::setEnabled(MarsgramFeature feature, bool enabled) {
 	}
 	_session->local().writePref<bool>(PrefKey(feature), enabled);
 	value = enabled;
+	Core::MarsgramSettingsChanged(_session);
 }
 
 rpl::producer<bool> MarsgramState::value(MarsgramFeature feature) const {
@@ -159,6 +174,7 @@ void MarsgramState::setRecentPhotoSize(int size) {
 		kRecentPhotoSizePref,
 		QByteArray::number(size));
 	_recentPhotoSize = size;
+	Core::MarsgramSettingsChanged(_session);
 }
 
 rpl::producer<int> MarsgramState::recentPhotoSizeValue() const {
@@ -217,6 +233,11 @@ auto MarsgramState::recentChatPushed() const
 
 } // namespace
 
+QString MarsgramFeatureKey(MarsgramFeature feature) {
+	const auto key = PrefKey(feature);
+	return QString::fromLatin1(key.data(), key.size());
+}
+
 bool MarsgramFeatureEnabled(
 		not_null<Main::Session*> session,
 		MarsgramFeature feature) {
@@ -234,6 +255,47 @@ rpl::producer<bool> MarsgramFeatureValue(
 		not_null<Main::Session*> session,
 		MarsgramFeature feature) {
 	return LookupMarsgram(session).value(feature);
+}
+
+int RecentLimit(not_null<Main::Session*> session) {
+	return LookupMarsgram(session).limit.current();
+}
+
+void SetRecentLimit(not_null<Main::Session*> session, int limit) {
+	limit = std::clamp(limit, 1, 100);
+	if (RecentLimit(session) != limit) {
+		session->local().writePref<int>(kRecentLimit, limit);
+		LookupMarsgram(session).limit = limit;
+		Core::MarsgramSettingsChanged(session);
+	}
+}
+
+rpl::producer<int> RecentLimitValue(not_null<Main::Session*> session) {
+	return LookupMarsgram(session).limit.value();
+}
+
+std::vector<PeerId> FavoriteChats(not_null<Main::Session*> session) {
+	return DeserializePeerIds(session->local().readPref<QByteArray>(kFavorites));
+}
+
+void SetFavoriteChats(not_null<Main::Session*> session, std::vector<PeerId> ids) {
+	session->local().writePref<QByteArray>(kFavorites, SerializePeerIds(ids));
+	LookupMarsgram(session).favoritesChanged.fire({});
+}
+
+void ToggleFavoriteChat(not_null<PeerData*> peer) {
+	auto ids = FavoriteChats(&peer->session());
+	const auto i = ranges::find(ids, peer->id);
+	if (i == end(ids)) {
+		ids.push_back(peer->id);
+	} else {
+		ids.erase(i);
+	}
+	SetFavoriteChats(&peer->session(), std::move(ids));
+}
+
+rpl::producer<> FavoriteChatsChanged(not_null<Main::Session*> session) {
+	return LookupMarsgram(session).favoritesChanged.events();
 }
 
 std::vector<PeerId> RecentChatsPinned(not_null<Main::Session*> session) {

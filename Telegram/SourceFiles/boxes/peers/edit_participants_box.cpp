@@ -907,6 +907,11 @@ PeerData *ParticipantsAdditionalData::applyParticipant(
 		Unexpected("Api::ChatParticipant::type in applyParticipant.");
 	}();
 	if (const auto user = result ? result->asUser() : nullptr) {
+		if (const auto since = data.memberSince()) {
+			_memberSince[user] = since;
+		} else if (data.isKicked()) {
+			_memberSince.remove(user);
+		}
 		if (!data.rank().isEmpty()) {
 			_memberRanks[user] = data.rank();
 		} else {

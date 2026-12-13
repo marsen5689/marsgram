@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "base/unixtime.h"
+#include "core/marsgram_settings.h"
 #include "data/data_channel.h"
 #include "data/data_forum_topic.h"
 #include "data/data_histories.h"
@@ -554,7 +555,11 @@ bool GhostReadEnabled(not_null<Main::Session*> session) {
 }
 
 void SetGhostReadEnabled(not_null<Main::Session*> session, bool enabled) {
+	if (GhostReadEnabled(session) == enabled) {
+		return;
+	}
 	session->local().writePref<bool>(kEnabledPref, enabled);
+	Core::MarsgramSettingsChanged(session);
 }
 
 bool GhostReadOnAction(not_null<Main::Session*> session) {
@@ -562,7 +567,11 @@ bool GhostReadOnAction(not_null<Main::Session*> session) {
 }
 
 void SetGhostReadOnAction(not_null<Main::Session*> session, bool enabled) {
+	if (GhostReadOnAction(session) == enabled) {
+		return;
+	}
 	session->local().writePref<bool>(kOnActionPref, enabled);
+	Core::MarsgramSettingsChanged(session);
 }
 
 std::vector<PeerId> GhostReadExceptions(not_null<Main::Session*> session) {

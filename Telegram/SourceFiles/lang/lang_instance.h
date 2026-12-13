@@ -34,6 +34,7 @@ inline bool operator!=(const Language &a, const Language &b) {
 QString CloudLangPackName();
 QString CustomLanguageId();
 Language DefaultLanguage();
+[[nodiscard]] QString MarsgramSearchText(const QString &title);
 
 class Instance;
 Instance &GetInstance();
@@ -109,6 +110,7 @@ private:
 	void setBaseId(const QString &baseId, const QString &pluralId);
 
 	void applyDifferenceToMe(const MTPDlangPackDifference &difference);
+	void applyMarsgramDefaults();
 	void applyValue(const QByteArray &key, const QByteArray &value);
 	void resetValue(const QByteArray &key);
 	void reset(const Language &language);

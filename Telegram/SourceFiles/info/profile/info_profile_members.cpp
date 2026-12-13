@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "info/members/info_members_widget.h"
 #include "info/profile/info_profile_icon.h"
+#include "info/profile/info_profile_member_filters.h"
 #include "info/profile/info_profile_members_controllers.h"
 #include "info/profile/info_profile_values.h"
 #include "info/profile/info_profile_values.h"
@@ -60,8 +61,7 @@ Members::Members(
 
 	_controller->searchFieldController()->queryValue(
 	) | rpl::on_next([this](QString &&query) {
-		peerListScrollToTop();
-		content()->searchQueryChanged(std::move(query));
+		applySearchQuery(query);
 	}, lifetime());
 	MembersCountValue(
 		_peer
@@ -72,7 +72,10 @@ Members::Members(
 }
 
 int Members::desiredHeight() const {
-	auto desired = _header ? _header->height() : 0;
+	if (_filter != MemberFilter::All) {
+		return height();
+	}
+	auto desired = _list->y();
 	desired += _list->fullRowsCount() * st::infoMembersList.item.height;
 	return std::max(height(), desired);
 }
@@ -91,7 +94,15 @@ rpl::producer<Ui::ScrollToRequest> Members::scrollToRequests() const {
 
 void Members::applySearchQuery(const QString &query) {
 	peerListScrollToTop();
+	const auto wasSearching = _searching;
+	_searching = !query.isEmpty();
+	if (!wasSearching && _searching && _filter != MemberFilter::All) {
+		ApplyMemberFilter(_list.data(), *_listController, MemberFilter::All);
+	}
 	content()->searchQueryChanged(query);
+	if (wasSearching && !_searching && _filter != MemberFilter::All) {
+		peerListRefreshRows();
+	}
 }
 
 void Members::setGroupByRole(bool grouped) {
@@ -112,7 +123,19 @@ rpl::producer<bool> Members::rowsVisibleValue() const {
 
 std::unique_ptr<MembersState> Members::saveState() {
 	auto result = std::make_unique<MembersState>();
+	result->filter = _filter;
+	// PeerListContent saves search results, not temporary row visibility.
+	const auto filtered = !_searching && _filter != MemberFilter::All;
+	if (filtered) {
+		ApplyMemberFilter(_list.data(), *_listController, MemberFilter::All);
+	}
 	result->list = _listController->saveState();
+	if (filtered) {
+		ApplyMemberFilter(_list.data(), *_listController, _filter);
+	}
+	if (result->list->searchQuery.isEmpty()) {
+		result->list->filterResults.clear();
+	}
 	//if (_searchShown) {
 	//	result->search = _searchField->getLastText();
 	//}
@@ -123,7 +146,15 @@ void Members::restoreState(std::unique_ptr<MembersState> state) {
 	if (!state) {
 		return;
 	}
+	if (_filter != MemberFilter::All) {
+		ApplyMemberFilter(_list.data(), *_listController, MemberFilter::All);
+		_filter = MemberFilter::All;
+	}
+	_searching = state->list && !state->list->searchQuery.isEmpty();
 	_listController->restoreState(std::move(state->list));
+	if (_filterButton) {
+		setMemberFilter(state->filter);
+	}
 	//updateSearchEnabledByContent();
 	//if (!_controller->searchFieldController()->query().isEmpty()) {
 	//	if (!_searchShown) {
@@ -167,6 +198,15 @@ void Members::setupHeader() {
 		_openMembers,
 		st::infoMembersSearch);
 	_search->setAccessibleName(tr::lng_participant_filter(tr::now));
+	_filterButton = Ui::CreateChild<Ui::IconButton>(
+		_openMembers,
+		st::infoMembersFilter);
+	_filterButton->setAccessibleName(tr::lng_marsgram_members_filter(tr::now));
+	_filterButton->setClickedCallback([this] {
+		ShowMemberFilterMenu(_filterButton, _filter, [this](MemberFilter filter) {
+			setMemberFilter(filter);
+		});
+	});
 	//_cancelSearch = Ui::CreateChild<Ui::CrossButton>(
 	//	parent,
 	//	st::infoMembersCancelSearch);
@@ -253,7 +293,7 @@ void Members::setupButtons() {
 }
 
 void Members::setupList() {
-	auto topSkip = _header ? _header->height() : 0;
+	const auto topSkip = _header ? _header->height() : 0;
 	_listController->setStyleOverrides(&st::infoMembersList);
 	_listController->setStoriesShown(true);
 	_list = object_ptr<ListWidget>(
@@ -261,12 +301,8 @@ void Members::setupList() {
 		_listController.get());
 	_list->scrollToRequests(
 	) | rpl::on_next([this](Ui::ScrollToRequest request) {
-		auto addmin = (request.ymin < 0 || !_header)
-			? 0
-			: _header->height();
-		auto addmax = (request.ymax < 0 || !_header)
-			? 0
-			: _header->height();
+		auto addmin = (request.ymin < 0) ? 0 : _list->y();
+		auto addmax = (request.ymax < 0) ? 0 : _list->y();
 		_scrollToRequests.fire({
 			request.ymin + addmin,
 			request.ymax + addmax });
@@ -281,7 +317,7 @@ void Members::setupList() {
 			? (topSkip
 				+ listHeight
 				+ st::membersMarginBottom)
-			: 0;
+			: topSkip;
 		resize(width(), newHeight);
 	}, _list->lifetime());
 	_list->moveToLeft(0, topSkip);
@@ -330,10 +366,18 @@ void Members::updateHeaderControlsGeometry(int newWidth) {
 		st::infoMembersButtonPosition.y(),
 		newWidth);
 	if (!_addMember->isHidden()) {
-		availableWidth -= st::infoMembersSearch.width;
+		availableWidth -= _addMember->width();
 	}
 	_search->moveToLeft(
 		availableWidth - _search->width(),
+		st::infoMembersButtonPosition.y(),
+		newWidth);
+	if (!_search->isHidden()) {
+		availableWidth -= _search->width();
+	}
+	availableWidth -= _filterButton->width();
+	_filterButton->moveToLeft(
+		availableWidth,
 		st::infoMembersButtonPosition.y(),
 		newWidth);
 
@@ -351,7 +395,7 @@ void Members::updateHeaderControlsGeometry(int newWidth) {
 	//	searchCurrentLeft - st::infoBlockHeaderPosition.x(),
 	//	_title->height());
 	_titleWrap->resize(
-		availableWidth - _addMember->width() - st::infoBlockHeaderPosition.x(),
+		std::max(0, availableWidth - st::infoBlockHeaderPosition.x()),
 		_title->height());
 	_titleWrap->moveToLeft(
 		st::infoBlockHeaderPosition.x(),
@@ -473,6 +517,24 @@ void Members::peerListScrollToTop() {
 	_scrollToRequests.fire({ -1, -1 });
 }
 
+void Members::setMemberFilter(MemberFilter filter) {
+	if (_filter == filter) {
+		return;
+	}
+	_filter = filter;
+	if (!_searching) {
+		ApplyMemberFilter(_list.data(), *_listController, _filter);
+		_list->refreshRows();
+	}
+}
+
+void Members::peerListRefreshRows() {
+	if (!_searching && _filter != MemberFilter::All) {
+		ApplyMemberFilter(_list.data(), *_listController, _filter);
+	}
+	_list->refreshRows();
+}
+
 void Members::peerListAddSelectedPeerInBunch(not_null<PeerData*> peer) {
 	Unexpected("Item selection in Info::Profile::Members.");
 }
@@ -495,4 +557,3 @@ void Members::peerListSetDescription(
 
 } // namespace Profile
 } // namespace Info
-

@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum.h"
 #include "data/data_peer_values.h"
 #include "data/data_session.h"
+#include "data/data_smart_tabs.h"
 #include "data/data_stories.h"
 #include "data/data_user.h"
 #include "dialogs/ui/dialogs_layout.h"
@@ -37,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 
 #include "styles/style_dialogs.h"
+#include "styles/style_dialogs_layout.h"
 
 namespace Dialogs {
 namespace {
@@ -709,6 +711,32 @@ void Row::paintUserpic(
 		Ui::VideoUserpic *videoUserpic,
 		const Ui::PaintContext &context,
 		bool hasUnreadBadgesAbove) const {
+	const auto paintLabels = gsl::finally([&] {
+		if (!peer || !entry->asHistory()) {
+			return;
+		}
+		const auto &labels = Data::ChatLabels(&peer->session());
+		if (labels.empty()) {
+			return;
+		}
+		const auto size = st::recentChatsBadgeIconSize;
+		auto left = context.st->padding.left();
+		const auto top = context.st->padding.top();
+		p.save();
+		p.setRenderHint(QPainter::Antialiasing);
+		p.setPen(QPen(st::dialogsBg->c, st::lineWidth));
+		for (const auto &label : labels) {
+			if (label.peers.contains(peer->id)) {
+				p.setBrush(label.color);
+				p.drawEllipse(QRect(left, top, size, size));
+				left += size;
+				if (left + size > context.st->padding.left() + context.st->photoSize) {
+					break;
+				}
+			}
+		}
+		p.restore();
+	});
 	const auto communityChannel = peer ? peer->asChannel() : nullptr;
 	if (communityChannel && communityChannel->isCommunity()) {
 		if (!_communityUserpicEffect) {

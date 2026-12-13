@@ -1531,8 +1531,7 @@ void Widget::setupRecentChatsBar() {
 	}
 	_recentChatsBar = std::make_unique<RecentChatsBar>(this, controller());
 
-	_recentChatsBar->peerClicked(
-	) | rpl::on_next([=](not_null<PeerData*> peer) {
+	_recentChatsBar->peerClicked() | rpl::on_next([=](not_null<PeerData*> peer) {
 		if (base::IsShiftPressed()
 			&& Data::MarsgramFeatureEnabled(
 				&session(),
@@ -1545,13 +1544,14 @@ void Widget::setupRecentChatsBar() {
 		}
 	}, _recentChatsBar->lifetime());
 
-	_recentChatsBar->emptyValue(
+	rpl::merge(
+		_recentChatsBar->emptyValue(),
+		Data::MarsgramFeatureValue(&session(), Data::MarsgramFeature::RecentBottom)
 	) | rpl::on_next([=](bool) {
 		updateControlsGeometry();
 	}, _recentChatsBar->lifetime());
 
-	_recentChatsBar->heightValue(
-	) | rpl::skip(1) | rpl::on_next([=] {
+	_recentChatsBar->heightValue() | rpl::skip(1) | rpl::on_next([=] {
 		updateControlsGeometry();
 	}, _recentChatsBar->lifetime());
 }
@@ -2037,7 +2037,7 @@ void Widget::updateControlsVisibility(bool fast) {
 	}
 	updateSmartTabsVisibility();
 	if (_recentChatsBar) {
-		_recentChatsBar->setVisible(recentChatsBarShown());
+		_recentChatsBar->setVisible(recentChatsBarShown() && !_recentChatsBar->empty());
 	}
 	updateCommunityOverlaysVisibility();
 	if (_openedFolder || _openedForum || _openedCommunity) {
@@ -5029,13 +5029,18 @@ void Widget::updateControlsGeometry() {
 				? (_chatFilters->height() * (1. - narrowRatio))
 				: 0);
 		const auto recentShown = recentChatsBarShown();
+		auto bottom = bottomSkip;
 		if (_recentChatsBar) {
-			if (recentShown) {
-				_recentChatsBar->show();
-				_recentChatsBar->move(0, barTop);
-				barTop += _recentChatsBar->height();
-			} else {
-				_recentChatsBar->hide();
+			_recentChatsBar->setVisible(recentShown && !_recentChatsBar->empty());
+			if (recentShown && !_recentChatsBar->empty()) {
+				if (Data::MarsgramFeatureEnabled(
+						&session(), Data::MarsgramFeature::RecentBottom)) {
+					bottom += _recentChatsBar->height();
+					_recentChatsBar->move(0, height() - bottom);
+				} else {
+					_recentChatsBar->move(0, barTop);
+					barTop += _recentChatsBar->height();
+				}
 			}
 		}
 		const auto scrollTop = barTop;
@@ -5045,7 +5050,7 @@ void Widget::updateControlsGeometry() {
 		if (tabsSkip) {
 			_suggestions->setGeometry(0, scrollTop, scrollWidth, tabsSkip);
 		}
-		const auto scrollHeight = height() - scrollTop - tabsSkip - bottomSkip;
+		const auto scrollHeight = std::max(0., height() - scrollTop - tabsSkip - bottom);
 		const auto wasScrollHeight = _scroll->height();
 		_scroll->setGeometry(
 			0,
@@ -5064,7 +5069,7 @@ void Widget::updateControlsGeometry() {
 				0,
 				top,
 				scrollWidth,
-				height() - top - bottomSkip);
+				std::max(0., height() - top - bottom));
 		}
 	};
 	_updateScrollGeometryCached();

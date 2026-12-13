@@ -21,6 +21,10 @@ public:
 	RowsByLetter addToEnd(Key key);
 	Row *addByName(Key key);
 	void adjustByDate(const RowsByLetter &links);
+	void resortByDate() {
+		_list.sortByDate();
+		++_dateVersion;
+	}
 	void moveToTop(Key key);
 	void freeze();
 	void unfreeze();

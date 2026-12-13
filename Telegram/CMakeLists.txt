@@ -195,6 +195,8 @@ PRIVATE
     api/api_hash.h
     api/api_invite_links.cpp
     api/api_invite_links.h
+    api/api_marsgram_backup.cpp
+    api/api_marsgram_backup.h
     api/api_media.cpp
     api/api_media.h
     api/api_messages_search.cpp
@@ -711,6 +713,8 @@ PRIVATE
     core/local_url_handlers.h
     core/marsgram_updater.cpp
     core/marsgram_updater.h
+    core/marsgram_settings.cpp
+    core/marsgram_settings.h
     core/phone_click_handler.cpp
     core/phone_click_handler.h
     core/private_temp_directory.h
@@ -865,6 +869,8 @@ PRIVATE
     data/data_location.h
     data/data_marsgram.cpp
     data/data_marsgram.h
+    data/data_marsgram_layout.cpp
+    data/data_marsgram_layout.h
     data/data_media_preload.cpp
     data/data_media_preload.h
     data/data_media_rotation.cpp
@@ -1527,6 +1533,8 @@ PRIVATE
     info/profile/info_profile_inner_widget.cpp
     info/profile/info_profile_inner_widget.h
     info/profile/info_profile_members.cpp
+    info/profile/info_profile_member_filters.cpp
+    info/profile/info_profile_member_filters.h
     info/profile/info_profile_members.h
     info/profile/info_profile_members_controllers.cpp
     info/profile/info_profile_members_controllers.h
@@ -1884,6 +1892,8 @@ PRIVATE
     menu/menu_sponsored.h
     menu/menu_sticker_download.cpp
     menu/menu_sticker_download.h
+    menu/menu_marsgram.cpp
+    menu/menu_marsgram.h
     menu/menu_ttl_validator.cpp
     menu/menu_ttl_validator.h
     mtproto/config_loader.cpp
@@ -2190,6 +2200,8 @@ PRIVATE
     settings/sections/settings_main.h
     settings/sections/settings_marsgram.cpp
     settings/sections/settings_marsgram.h
+    settings/sections/settings_marsgram_layout.cpp
+    settings/sections/settings_marsgram_layout.h
     settings/settings_recent_searches.cpp
     settings/settings_recent_searches.h
     settings/settings_search.cpp

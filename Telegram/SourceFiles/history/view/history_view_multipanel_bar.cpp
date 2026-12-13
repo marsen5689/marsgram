@@ -11,10 +11,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "boxes/peers/edit_participants_box.h"
 #include "core/application.h"
+#include "core/marsgram_settings.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_forum_topic.h"
+#include "data/data_marsgram_layout.h"
 #include "data/data_peer.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_user.h"
@@ -27,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/statistics/info_statistics_widget.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "settings/sections/settings_marsgram_layout.h"
 #include "storage/storage_account.h"
 #include "storage/storage_shared_media.h"
 #include "ui/layers/generic_box.h"
@@ -42,6 +45,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+
+#include <QtCore/QJsonObject>
 
 #include <QtGui/QtEvents>
 
@@ -83,6 +88,12 @@ constexpr auto kEnabledPref = "marsgram_multipanel"_cs;
 
 static_assert(kButtonTypesCount == 12);
 static_assert(kMediaCount == 7);
+
+[[nodiscard]] Data::MarsgramLayout PanelLayout(ChatType type) {
+	using Layout = Data::MarsgramLayout;
+	static_assert(int(Layout::Count) - int(Layout::Private) == kChatTypesCount);
+	return Layout(int(Layout::Private) + int(type));
+}
 
 class MultipanelState final {
 public:
@@ -440,6 +451,7 @@ void MultipanelState::setEnabled(bool enabled) {
 	_session->local().writePref<bool>(kEnabledPref, enabled);
 	_enabled = enabled;
 	_changes.fire({});
+	Core::MarsgramSettingsChanged(_session);
 }
 
 rpl::producer<bool> MultipanelState::enabledValue() const {
@@ -458,6 +470,7 @@ void MultipanelState::setChatEnabled(ChatType type, bool enabled) {
 	_session->local().writePref<bool>(ChatPrefKey(type), enabled);
 	value = enabled;
 	_changes.fire({});
+	Core::MarsgramSettingsChanged(_session);
 }
 
 rpl::producer<bool> MultipanelState::chatValue(ChatType type) const {
@@ -476,6 +489,7 @@ void MultipanelState::setButtonEnabled(ButtonType type, bool enabled) {
 	_session->local().writePref<bool>(ButtonPrefKey(type), enabled);
 	value = enabled;
 	_changes.fire({});
+	Core::MarsgramSettingsChanged(_session);
 }
 
 rpl::producer<bool> MultipanelState::buttonValue(ButtonType type) const {
@@ -508,7 +522,56 @@ int BarWidget::resizeGetHeight(int newWidth) {
 	return st::historyMultipanelBarHeight;
 }
 
+[[nodiscard]] QString PanelKey(std::string_view key) {
+	return QString::fromLatin1(key.data(), key.size());
+}
+
 } // namespace
+
+QJsonObject MultipanelSettings(not_null<Main::Session*> session) {
+	const auto &state = LookupState(session);
+	auto result = QJsonObject{ { u"enabled"_q, state.enabled() } };
+	for (auto i = 0; i != kChatTypesCount; ++i) {
+		const auto type = ChatType(i);
+		result.insert(PanelKey(ChatPrefKey(type)), state.chatEnabled(type));
+	}
+	for (auto i = 0; i != kButtonTypesCount; ++i) {
+		const auto type = ButtonType(i);
+		result.insert(PanelKey(ButtonPrefKey(type)), state.buttonEnabled(type));
+	}
+	return result;
+}
+
+bool ValidMultipanelSettings(const QJsonObject &settings) {
+	for (auto i = 0; i != kChatTypesCount; ++i) {
+		if (!settings.value(PanelKey(ChatPrefKey(ChatType(i)))).isBool()) {
+			return false;
+		}
+	}
+	for (auto i = 0; i != kButtonTypesCount; ++i) {
+		if (!settings.value(PanelKey(ButtonPrefKey(ButtonType(i)))).isBool()) {
+			return false;
+		}
+	}
+	return settings.value(u"enabled"_q).isBool();
+}
+
+void ApplyMultipanelSettings(
+		not_null<Main::Session*> session,
+		const QJsonObject &settings) {
+	auto &state = LookupState(session);
+	state.setEnabled(settings.value(u"enabled"_q).toBool());
+	for (auto i = 0; i != kChatTypesCount; ++i) {
+		const auto type = ChatType(i);
+		const auto key = PanelKey(ChatPrefKey(type));
+		state.setChatEnabled(type, settings.value(key).toBool());
+	}
+	for (auto i = 0; i != kButtonTypesCount; ++i) {
+		const auto type = ButtonType(i);
+		const auto key = PanelKey(ButtonPrefKey(type));
+		state.setButtonEnabled(type, settings.value(key).toBool());
+	}
+}
 
 void MultipanelSettingsBox(
 		not_null<Ui::GenericBox*> box,
@@ -569,6 +632,23 @@ void MultipanelSettingsBox(
 			[=](bool toggled) {
 				LookupState(session).setButtonEnabled(type, toggled);
 			});
+	}
+	Ui::AddDividerText(container, tr::lng_marsgram_panel_order_about());
+	Ui::AddSkip(container);
+	Ui::AddSubsectionTitle(container, tr::lng_marsgram_panel_order());
+	for (auto i = 0; i != kChatTypesCount; ++i) {
+		const auto type = ChatType(i);
+		const auto edit = container->add(object_ptr<Ui::SettingsButton>(
+			container,
+			ChatTypeTitle(type),
+			st::settingsButtonNoIcon));
+		edit->setClickedCallback([=] {
+			controller->show(Box(
+				Settings::MarsgramLayoutBox,
+				session,
+				PanelLayout(type),
+				edit->accessibilityName()), Ui::LayerOption::KeepOther);
+		});
 	}
 }
 
@@ -691,7 +771,9 @@ void MultipanelBar::setup() {
 		refreshButtons(anim::type::normal);
 	}, lifetime());
 
-	LookupState(&_history->session()).changes(
+	rpl::merge(
+		LookupState(&_history->session()).changes(),
+		Data::MarsgramLayoutChanges(&_history->session())
 	) | rpl::on_next([=] {
 		refreshSubscriptions();
 		refreshButtons(anim::type::normal);
@@ -704,6 +786,9 @@ void MultipanelBar::setup() {
 
 void MultipanelBar::refreshSubscriptions() {
 	const auto &state = LookupState(&_history->session());
+	const auto layout = PanelLayout(ChatType(_chatType));
+	const auto order = Data::MarsgramOrderFor(&_history->session(), layout);
+	const auto keys = Data::DefaultMarsgramOrder(layout).keys;
 	const auto chatAllowed = state.enabled()
 		&& state.chatEnabled(ChatType(_chatType));
 	_refreshingSubscriptions = true;
@@ -713,7 +798,8 @@ void MultipanelBar::refreshSubscriptions() {
 
 	for (auto i = 0; i != kMediaButtonsCount; ++i) {
 		const auto type = ButtonType(kFirstMediaButton + i);
-		const auto want = chatAllowed && state.buttonEnabled(type);
+		const auto want = chatAllowed && state.buttonEnabled(type)
+			&& order.shown(keys.at(int(type)));
 		if (want && !_mediaSubscribed[i]) {
 			_mediaSubscribed[i] = true;
 			Info::Profile::SharedMediaCountValue(
@@ -797,11 +883,15 @@ void MultipanelBar::refreshButtons(anim::type animated) {
 	};
 
 	auto visible = std::array<bool, kButtonsCount>{};
+	const auto layout = PanelLayout(ChatType(_chatType));
+	const auto order = Data::MarsgramOrderFor(&_history->session(), layout);
+	const auto keys = Data::DefaultMarsgramOrder(layout).keys;
 	auto anyVisible = false;
 	for (auto i = 0; i != kButtonsCount; ++i) {
 		const auto type = ButtonType(i);
 		visible[i] = chatAllowed
 			&& state.buttonEnabled(type)
+			&& order.shown(keys.at(i))
 			&& allowedByPeer(type);
 		if (visible[i]) {
 			anyVisible = true;
@@ -891,7 +981,11 @@ void MultipanelBar::openButton(int index) {
 void MultipanelBar::layoutButtons(int width) {
 	auto visible = std::vector<Ui::IconButton*>();
 	visible.reserve(kButtonsCount);
-	for (const auto button : _buttons) {
+	const auto layout = PanelLayout(ChatType(_chatType));
+	const auto order = Data::MarsgramOrderFor(&_history->session(), layout);
+	const auto keys = Data::DefaultMarsgramOrder(layout).keys;
+	for (const auto &key : order.keys) {
+		const auto button = _buttons[keys.indexOf(key)];
 		if (button && !button->isHidden()) {
 			visible.push_back(button);
 		}

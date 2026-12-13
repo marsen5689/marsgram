@@ -280,6 +280,52 @@ void Instance::switchToCustomFile(const QString &filePath) {
 	}
 }
 
+namespace {
+
+[[nodiscard]] const std::map<ushort, QString> &MarsgramTranslations() {
+	static const auto translations = [] {
+		auto result = std::map<ushort, QString>();
+		const auto path = u":/gui/langs/marsgram_ru.strings"_q;
+		const auto content = FileParser::ReadFile(path, path);
+		const auto save = [&](ushort index, QString &&value) {
+			result.emplace(index, std::move(value));
+		};
+		const auto parse = [&](QLatin1String key, const QByteArray &value) {
+			ParseKeyValue(QByteArray(key.data(), key.size()), value, save);
+		};
+		FileParser parser(content, parse);
+		if (!parser.errors().isEmpty()) {
+			LOG(("Marsgram lang errors: %1").arg(parser.errors()));
+		}
+		return result;
+	}();
+	return translations;
+}
+
+} // namespace
+
+QString MarsgramSearchText(const QString &title) {
+	auto result = title;
+	for (const auto &[index, value] : MarsgramTranslations()) {
+		if (GetInstance().getValue(index) == title) {
+			result += ' ' + GetOriginalValue(index) + ' ' + value;
+		}
+	}
+	return result;
+}
+
+void Instance::applyMarsgramDefaults() {
+	if (_derived || (_id != u"ru"_q && baseId() != u"ru"_q)) {
+		return;
+	}
+	for (const auto &[index, value] : MarsgramTranslations()) {
+		if (!_nonDefaultSet[index]
+			&& (!_base || !_base->_nonDefaultSet[index])) {
+			_values[index] = value;
+		}
+	}
+}
+
 void Instance::reset(const Language &data) {
 	const auto computedPluralId = !data.pluralId.isEmpty()
 		? data.pluralId
@@ -301,6 +347,7 @@ void Instance::reset(const Language &data) {
 		_values[i] = GetOriginalValue(ushort(i));
 	}
 	ranges::fill(_nonDefaultSet, 0);
+	applyMarsgramDefaults();
 	updateChoosingStickerReplacement();
 
 	_idChanges.fire_copy(_id);
@@ -546,6 +593,7 @@ void Instance::fillFromSerialized(
 	for (auto i = 0, count = nonDefaultValuesCount * 2; i != count; i += 2) {
 		applyValue(nonDefaultStrings[i], nonDefaultStrings[i + 1]);
 	}
+	applyMarsgramDefaults();
 	updatePluralRules();
 	updateChoosingStickerReplacement();
 
@@ -697,11 +745,9 @@ void Instance::applyDifferenceToMe(
 			resetValue(key);
 		});
 	}
-	if (!_derived) {
-		_updated.fire({});
-	} else {
-		_derived->_updated.fire({});
-	}
+	const auto target = _derived ? _derived : this;
+	target->applyMarsgramDefaults();
+	target->_updated.fire({});
 }
 
 std::map<ushort, QString> Instance::ParseStrings(

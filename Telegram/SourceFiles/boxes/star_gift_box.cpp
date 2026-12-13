@@ -1688,7 +1688,7 @@ void AddBlock(
 		object_ptr<Ui::InputField>(
 			customInner,
 			st::defaultInputField,
-			rpl::single(QString::fromUtf8("Поиск или ID подарка...")),
+			tr::lng_marsgram_gift_search(),
 			QString()),
 		st::boxRowPadding);
 
@@ -1725,7 +1725,7 @@ void AddBlock(
 	const auto addByIdButton = customInner->add(
 		object_ptr<Ui::SettingsButton>(
 			customInner,
-			rpl::single(QString::fromUtf8("Отправить по указанному ID")),
+			tr::lng_marsgram_gift_send_by_id(),
 			st::settingsButtonNoIcon));
 	addByIdButton->setClickedCallback([=] {
 		submitId();

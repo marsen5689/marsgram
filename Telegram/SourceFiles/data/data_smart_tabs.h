@@ -7,7 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "base/flat_set.h"
+#include <QtGui/QColor>
+
 class History;
+class PeerData;
 
 namespace Main {
 class Session;
@@ -37,11 +41,36 @@ enum class SmartTab : uchar {
 	kCount,
 };
 
+enum class SmartSort : uchar {
+	Date,
+	UnreadCount,
+	Name,
+	UnreadFirst,
+	Count,
+};
+
 struct SmartTabSettings {
 	SmartTab tab = SmartTab::All;
 	Ui::FilterIcon icon = {};
 	bool enabled = true;
+	SmartSort sort = SmartSort::Date;
+	bool ignoreMuted = false;
+	int label = 0;
 };
+
+struct ChatLabel {
+	int id = 0;
+	QString title;
+	QColor color;
+	base::flat_set<PeerId> peers;
+};
+
+[[nodiscard]] const std::vector<ChatLabel> &ChatLabels(
+	not_null<Main::Session*> session);
+void SetChatLabels(not_null<Main::Session*> session, std::vector<ChatLabel> labels);
+[[nodiscard]] SmartTabSettings SmartOrder(
+	not_null<Main::Session*> session,
+	FilterId filter);
 
 [[nodiscard]] bool SmartTabsEnabled(not_null<Main::Session*> session);
 void SetSmartTabsEnabled(not_null<Main::Session*> session, bool enabled);

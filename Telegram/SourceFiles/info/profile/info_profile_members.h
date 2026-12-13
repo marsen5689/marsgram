@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "boxes/peer_list_box.h"
+#include "info/profile/info_profile_member_filters.h"
 #include "ui/rp_widget.h"
 
 class ParticipantsBoxController;
@@ -35,6 +36,7 @@ namespace Profile {
 
 class Memento;
 struct MembersState {
+	MemberFilter filter = MemberFilter::All;
 	std::unique_ptr<PeerListState> list;
 	std::optional<QString> search;
 };
@@ -79,6 +81,8 @@ private:
 	bool peerListIsRowChecked(not_null<PeerListRow*> row) override;
 	int peerListSelectedRowsCount() override;
 	void peerListScrollToTop() override;
+	void peerListRefreshRows() override;
+	void setMemberFilter(MemberFilter filter);
 	void peerListAddSelectedPeerInBunch(
 		not_null<PeerData*> peer) override;
 	void peerListAddSelectedRowInBunch(
@@ -132,6 +136,9 @@ private:
 	Ui::RpWidget *_titleWrap = nullptr;
 	Ui::FlatLabel *_title = nullptr;
 	Ui::IconButton *_addMember = nullptr;
+	Ui::IconButton *_filterButton = nullptr;
+	MemberFilter _filter = MemberFilter::All;
+	bool _searching = false;
 	//base::unique_qptr<Ui::InputField> _searchField;
 	Ui::IconButton *_search = nullptr;
 	//Ui::CrossButton *_cancelSearch = nullptr;

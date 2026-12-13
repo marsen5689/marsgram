@@ -395,6 +395,7 @@ private:
 		int totalHeight);
 
 	const not_null<Window::SessionController*> _controller;
+	Ui::RpWidget *_favoritesDock = nullptr;
 
 	std::unique_ptr<Window::SlideAnimation> _showAnimation;
 

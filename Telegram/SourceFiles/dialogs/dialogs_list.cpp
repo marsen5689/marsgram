@@ -8,10 +8,55 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_list.h"
 
 #include "data/data_session.h"
+#include "data/data_smart_tabs.h"
+#include "dialogs/dialogs_common.h"
 #include "dialogs/ui/dialogs_layout.h"
 #include "dialogs/dialogs_entry.h"
 
 namespace Dialogs {
+namespace {
+
+[[nodiscard]] auto Before(FilterId id, not_null<Row*> sample) {
+	using Sort = Data::SmartSort;
+	const auto entry = sample->entry();
+	const auto order = (!id && !entry->asHistory()
+		&& !entry->asForeignChat() && !entry->asFolder())
+		? Data::SmartTabSettings()
+		: Data::SmartOrder(&entry->session(), id);
+	return [=](not_null<Row*> a, not_null<Row*> b) {
+		const auto left = a->entry();
+		const auto right = b->entry();
+		if (order.sort != Sort::Date
+			&& !left->fixedOnTopIndex() && !right->fixedOnTopIndex()
+			&& !left->isPinnedDialog(id) && !right->isPinnedDialog(id)) {
+			if (order.sort == Sort::Name) {
+				const auto cmp = left->chatListNameSortKey().compare(
+					right->chatListNameSortKey());
+				if (cmp) {
+					return cmp < 0;
+				}
+			} else {
+				const auto weight = [&](const UnreadState &state) {
+					const auto count = state.messages
+						- (order.ignoreMuted ? state.messagesMuted : 0);
+					const auto marks = state.marks
+						- (order.ignoreMuted ? state.marksMuted : 0);
+					return (order.sort == Sort::UnreadFirst)
+						? int(count || marks)
+						: count;
+				};
+				const auto x = weight(left->chatListUnreadState());
+				const auto y = weight(right->chatListUnreadState());
+				if (x != y) {
+					return x > y;
+				}
+			}
+		}
+		return a->sortKey(id) > b->sortKey(id);
+	};
+}
+
+} // namespace
 
 List::List(SortMode sortMode, FilterId filterId)
 : _sortMode(sortMode)
@@ -95,26 +140,22 @@ void List::adjustByDate(not_null<Row*> row) {
 		}
 	}
 
-	const auto key = row->sortKey(_filterId);
+	const auto earlier = Before(_filterId, row);
 	const auto index = row->index();
 	const auto i = _rows.begin() + index;
-	if (i + 1 != _rows.end() && (*(i + 1))->sortKey(_filterId) > key) {
+	if (i + 1 != _rows.end() && earlier(*(i + 1), row)) {
 		const auto before = std::lower_bound(
 			i + 2,
 			_rows.end(),
-			key,
-			[&](not_null<Row*> row, uint64 key) {
-				return (row->sortKey(_filterId) > key);
-			});
+			row,
+			earlier);
 		rotate(i, i + 1, before);
-	} else if (i != _rows.begin() && (*(i - 1))->sortKey(_filterId) < key) {
-		const auto after = std::lower_bound(
+	} else if (i != _rows.begin() && earlier(row, *(i - 1))) {
+		const auto after = std::upper_bound(
 			_rows.begin(),
 			i - 1,
-			key,
-			[&](not_null<Row*> row, uint64 key) {
-				return (row->sortKey(_filterId) >= key);
-			});
+			row,
+			earlier);
 		rotate(after, i, i + 1);
 	}
 }
@@ -144,7 +185,7 @@ bool List::sortedByDate() const {
 	Expects(_sortMode == SortMode::Date);
 
 	for (auto i = 1, count = int(_rows.size()); i != count; ++i) {
-		if (_rows[i - 1]->sortKey(_filterId) < _rows[i]->sortKey(_filterId)) {
+		if (Before(_filterId, _rows[i])(_rows[i], _rows[i - 1])) {
 			return false;
 		}
 	}
@@ -154,9 +195,10 @@ bool List::sortedByDate() const {
 void List::sortByDate() {
 	Expects(_sortMode == SortMode::Date);
 
-	ranges::stable_sort(_rows, [&](Row *a, Row *b) {
-		return a->sortKey(_filterId) > b->sortKey(_filterId);
-	});
+	if (_rows.empty()) {
+		return;
+	}
+	ranges::stable_sort(_rows, Before(_filterId, _rows.front()));
 	auto top = 0;
 	for (auto i = 0, count = int(_rows.size()); i != count; ++i) {
 		const auto row = _rows[i];

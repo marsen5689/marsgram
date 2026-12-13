@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/marsgram_updater.h"
 #include "core/update_channel.h"
 #include "data/data_changes.h"
+#include "data/data_marsgram_layout.h"
 #include "data/data_document_media.h"
 #include "data/data_folder.h"
 #include "data/data_group_call.h"
@@ -43,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_advanced.h"
 #include "settings/sections/settings_calls.h"
 #include "settings/sections/settings_information.h"
+#include "settings/sections/settings_marsgram.h"
 #include "settings/settings_common.h"
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
@@ -394,7 +396,6 @@ MainMenu::MainMenu(
 	setupAccountsToggle();
 	setupSetEmojiStatus();
 	setupAccounts();
-	SetupMarsgramUpdateButton(_menu);
 	setupArchive();
 	setupMenu();
 
@@ -734,85 +735,108 @@ void MainMenu::setupMenu() {
 		result->finishAnimating();
 		return result->entity();
 	};
-	if (!_controller->session().supportMode()) {
-		_menu->add(
-			CreateButtonWithIcon(
-				_menu,
-				tr::lng_menu_my_profile(),
-				st::mainMenuButton,
-				{ &st::menuIconProfile })
-		)->setClickedCallback([=] {
-			controller->showSection(
-				Info::Stories::MakeMyProfile(controller->session().user()));
-		});
-
-		SetupMenuBots(_menu, controller);
-
-		_menu->add(
-			object_ptr<Ui::PlainShadow>(_menu),
-			{ 0, st::mainMenuSkip, 0, st::mainMenuSkip });
-
-		AddMyChannelsBox(addAction(
-			tr::lng_create_group_title(),
-			{ &st::menuIconGroups }
-		), controller, true)->addClickHandler([=](Qt::MouseButton which) {
-			if (which == Qt::LeftButton) {
-				controller->showNewGroup();
+	const auto session = &controller->session();
+	const auto order = Data::MarsgramOrderFor(session, Data::MarsgramLayout::MainMenu);
+	if (!session->supportMode()) {
+		for (const auto &key : order.keys) {
+			if (!order.shown(key)) {
+				continue;
+			} else if (key == u"update"_q) {
+				SetupMarsgramUpdateButton(_menu);
+			} else if (key == u"profile"_q) {
+				_menu->add(
+					CreateButtonWithIcon(
+						_menu,
+						tr::lng_menu_my_profile(),
+						st::mainMenuButton,
+						{ &st::menuIconProfile })
+				)->setClickedCallback([=] {
+					controller->showSection(
+						Info::Stories::MakeMyProfile(controller->session().user()));
+				});
+			} else if (key == u"bots"_q) {
+				SetupMenuBots(_menu, controller);
+			} else if (key == u"group"_q) {
+				AddMyChannelsBox(addAction(
+					tr::lng_create_group_title(),
+					{ &st::menuIconGroups }
+				), controller, true)->addClickHandler([=](Qt::MouseButton which) {
+					if (which == Qt::LeftButton) {
+						controller->showNewGroup();
+					}
+				});
+			} else if (key == u"channel"_q) {
+				AddMyChannelsBox(addAction(
+					tr::lng_create_channel_title(),
+					{ &st::menuIconChannel }
+				), controller, false)->addClickHandler([=](Qt::MouseButton which) {
+					if (which == Qt::LeftButton) {
+						controller->showNewChannel();
+					}
+				});
+			} else if (key == u"contacts"_q) {
+				addAction(
+					tr::lng_menu_contacts(),
+					{ &st::menuIconUserShow }
+				)->setClickedCallback([=] {
+					controller->show(PrepareContactsBox(controller));
+				});
+			} else if (key == u"calls"_q) {
+				addAction(
+					tr::lng_menu_calls(),
+					{ &st::menuIconPhone }
+				)->setClickedCallback([=] {
+					::Calls::ShowCallsBox(controller);
+				});
+			} else if (key == u"saved"_q) {
+				addAction(
+					tr::lng_saved_messages(),
+					{ &st::menuIconSavedMessages }
+				)->setClickedCallback([=] {
+					controller->showPeerHistory(controller->session().user());
+				});
+			} else if (key == u"wallet"_q) {
+				addBadgedAction(
+					tr::lng_wallet_menu(),
+					{ &st::walletMenuIcon },
+					session->appConfig().value(
+					) | rpl::map([=] {
+						return session->appConfig().walletAvailable();
+					}) | rpl::distinct_until_changed(),
+					QDate(2026, 10, 9),
+					14
+				)->setClickedCallback([=] {
+					controller->window().hideSettingsAndLayer();
+					Wallet::ShowWallet(session);
+				});
+			} else if (key == u"news"_q) {
+				addBadgedAction(
+					tr::lng_menu_news(),
+					{ &st::menuIconNews },
+					Api::NewsAvailableValue(session),
+					QDate(2026, 12, 3)
+				)->setClickedCallback([=] {
+					controller->window().hideSettingsAndLayer();
+					controller->openNews();
+					controller->removeLayerBlackout();
+				});
+			} else if (key == u"marsgram"_q) {
+				addAction(
+					tr::lng_marsgram_title(),
+					{ &st::menuIconExperimental }
+				)->setClickedCallback([=] {
+					controller->showSettings(Settings::MarsgramId());
+				});
 			}
-		});
-
-		AddMyChannelsBox(addAction(
-			tr::lng_create_channel_title(),
-			{ &st::menuIconChannel }
-		), controller, false)->addClickHandler([=](Qt::MouseButton which) {
-			if (which == Qt::LeftButton) {
-				controller->showNewChannel();
+			if (key == u"bots"_q && order == Data::DefaultMarsgramOrder(
+					Data::MarsgramLayout::MainMenu)) {
+				_menu->add(
+					object_ptr<Ui::PlainShadow>(_menu),
+					{ 0, st::mainMenuSkip, 0, st::mainMenuSkip });
 			}
-		});
-
-		addAction(
-			tr::lng_menu_contacts(),
-			{ &st::menuIconUserShow }
-		)->setClickedCallback([=] {
-			controller->show(PrepareContactsBox(controller));
-		});
-		addAction(
-			tr::lng_menu_calls(),
-			{ &st::menuIconPhone }
-		)->setClickedCallback([=] {
-			::Calls::ShowCallsBox(controller);
-		});
-		addAction(
-			tr::lng_saved_messages(),
-			{ &st::menuIconSavedMessages }
-		)->setClickedCallback([=] {
-			controller->showPeerHistory(controller->session().user());
-		});
-		const auto session = &controller->session();
-		addBadgedAction(
-			tr::lng_wallet_menu(),
-			{ &st::walletMenuIcon },
-			session->appConfig().value(
-			) | rpl::map([=] {
-				return session->appConfig().walletAvailable();
-			}) | rpl::distinct_until_changed(),
-			QDate(2026, 10, 9),
-			14
-		)->setClickedCallback([=] {
-			controller->window().hideSettingsAndLayer();
-			Wallet::ShowWallet(session);
-		});
-		addBadgedAction(
-			tr::lng_menu_news(),
-			{ &st::menuIconNews },
-			Api::NewsAvailableValue(session),
-			QDate(2026, 12, 3)
-		)->setClickedCallback([=] {
-			controller->window().hideSettingsAndLayer();
-			controller->openNews();
-			controller->removeLayerBlackout();
-		});
+		}
 	} else {
+		SetupMarsgramUpdateButton(_menu);
 		addAction(
 			tr::lng_profile_add_contact(),
 			{ &st::menuIconProfile }

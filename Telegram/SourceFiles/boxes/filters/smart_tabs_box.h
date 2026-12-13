@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+class PeerData;
+
 namespace Ui {
 class GenericBox;
 } // namespace Ui
@@ -18,3 +20,8 @@ class SessionController;
 void SmartTabsBox(
 	not_null<Ui::GenericBox*> box,
 	not_null<Window::SessionController*> controller);
+
+void ChatLabelsBox(
+	not_null<Ui::GenericBox*> box,
+	not_null<Window::SessionController*> controller,
+	PeerData *peer);

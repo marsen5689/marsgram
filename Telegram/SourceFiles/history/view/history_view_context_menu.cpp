@@ -79,6 +79,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session_settings.h"
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_instance.h"
+#include "menu/menu_marsgram.h"
 #include "menu/menu_item_download_files.h"
 #include "menu/menu_item_rate_transcribe.h"
 #include "menu/menu_item_rate_transcribe_session.h"
@@ -613,7 +614,9 @@ bool AddForwardMessageAction(
 		}
 	}
 	const auto itemId = item->fullId();
-	menu->addAction(tr::lng_context_forward_msg(tr::now), [=] {
+	::Menu::AddMarsgramAction(
+		menu, &item->history()->session(), u"forward"_q,
+		tr::lng_context_forward_msg(tr::now), [=] {
 		if (const auto item = owner->message(itemId)) {
 			Window::ShowForwardMessagesBox(
 				request.navigation,
@@ -864,7 +867,9 @@ bool AddReplyToMessageAction(
 		: tr::lng_context_quote_and_reply)(
 			tr::now,
 			Ui::Text::FixAmpersandInAction);
-	menu->addAction(std::move(text), [=, itemId = item->fullId()] {
+	::Menu::AddMarsgramAction(
+		menu, &item->history()->session(), u"reply"_q,
+		std::move(text), [=, itemId = item->fullId()] {
 		list->replyToMessageRequestNotify({
 			.messageId = itemId,
 			.quote = quote.highlight.quote,
@@ -970,7 +975,9 @@ bool AddEditMessageAction(
 	}
 	const auto owner = &item->history()->owner();
 	const auto itemId = item->fullId();
-	menu->addAction(tr::lng_context_edit_msg(tr::now), [=] {
+	::Menu::AddMarsgramAction(
+		menu, &item->history()->session(), u"edit"_q,
+		tr::lng_context_edit_msg(tr::now), [=] {
 		const auto item = owner->message(itemId);
 		if (!item) {
 			return;
@@ -1055,7 +1062,9 @@ bool AddPinMessageAction(
 	}
 	const auto pinItemId = pinItem->fullId();
 	const auto isPinned = pinItem->isPinned();
-	menu->addAction(isPinned ? tr::lng_context_unpin_msg(tr::now) : tr::lng_context_pin_msg(tr::now), crl::guard(controller, [=] {
+	::Menu::AddMarsgramAction(
+		menu, &item->history()->session(), u"pin"_q,
+		isPinned ? tr::lng_context_unpin_msg(tr::now) : tr::lng_context_pin_msg(tr::now), crl::guard(controller, [=] {
 		Window::ToggleMessagePinned(controller, pinItemId, !isPinned);
 	}), isPinned ? &st::menuIconUnpin : &st::menuIconPin);
 	return true;
@@ -1197,7 +1206,9 @@ bool AddDeleteMessageAction(
 			&st::menuIconCancel);
 		return true;
 	}
-	menu->addAction(Ui::DeleteMessageContextAction(
+	::Menu::AddMarsgramAction(
+		menu, &item->history()->session(), u"delete"_q,
+		Ui::DeleteMessageContextAction(
 		menu->menu(),
 		callback,
 		item->ttlDestroyAt(),
@@ -1273,7 +1284,8 @@ void AddReportAction(
 			ShowReportMessageBox(controller->uiShow(), peer, ids, {});
 		}
 	});
-	menu->addAction(
+	::Menu::AddMarsgramAction(
+		menu, &item->history()->session(), u"report"_q,
 		tr::lng_context_report_msg(tr::now),
 		callback,
 		&st::menuIconReport);
@@ -1330,7 +1342,9 @@ bool AddSelectMessageAction(
 	const auto owner = &item->history()->owner();
 	const auto itemId = item->fullId();
 	const auto asGroup = (request.pointState != PointState::GroupPart);
-	menu->addAction(tr::lng_context_select_msg(tr::now), [=] {
+	::Menu::AddMarsgramAction(
+		menu, &item->history()->session(), u"select"_q,
+		tr::lng_context_select_msg(tr::now), [=] {
 		if (const auto item = owner->message(itemId)) {
 			if (asGroup) {
 				list->selectItemAsGroup(item);
@@ -1661,7 +1675,8 @@ void AddPostLinkAction(
 		return;
 	}
 	const auto itemId = item->fullId();
-	menu->addAction(
+	::Menu::AddMarsgramAction(
+		menu, &item->history()->session(), u"link"_q,
 		(item->history()->peer->isMegagroup()
 			? tr::lng_context_copy_message_link
 			: tr::lng_context_copy_post_link)(tr::now),
@@ -1922,7 +1937,9 @@ void FillContextMenuItems(
 		if (!link && (view->hasVisibleText() || mediaHasTextForCopy)) {
 			if (!list->hasCopyRestriction(view->data())) {
 				const auto asGroup = (request.pointState != PointState::GroupPart);
-				result->addAction(tr::lng_context_copy_text(tr::now), [=] {
+				::Menu::AddMarsgramAction(
+					result, &owner->session(), u"copy"_q,
+					tr::lng_context_copy_text(tr::now), [=] {
 					if (const auto item = owner->message(itemId)) {
 						if (!list->showCopyRestriction(item)) {
 							if (asGroup) {
@@ -1948,7 +1965,9 @@ void FillContextMenuItems(
 			if ((!item->translation() || !item->history()->translatedTo())
 				&& !translate.text.isEmpty()
 				&& !Ui::SkipTranslate(translate)) {
-				result->addAction(tr::lng_context_translate(tr::now), [=] {
+				::Menu::AddMarsgramAction(
+					result, &owner->session(), u"translate"_q,
+					tr::lng_context_translate(tr::now), [=] {
 					if (const auto item = owner->message(itemId)) {
 						list->controller()->show(Box(
 							Ui::TranslateBox,
@@ -1963,7 +1982,9 @@ void FillContextMenuItems(
 				if (Data::MarsgramFeatureEnabled(
 						&owner->session(),
 						Data::MarsgramFeature::AiTranslate)) {
-					result->addAction(tr::lng_context_translate_ai(tr::now), [=] {
+					::Menu::AddMarsgramAction(
+						result, &owner->session(), u"ai"_q,
+						tr::lng_context_translate_ai(tr::now), [=] {
 						if (const auto item = owner->message(itemId)) {
 							Controls::ShowAiTranslateBox(
 								list->controller()->uiShow(),

@@ -112,6 +112,9 @@ dialogsMuteIcon: ThreeStateIcon {
 dialogsMuteIconSkip: 4px;
 
 recentChatsBarHeight: 45px;
+favoritesDockWidth: 18px;
+favoritesDockLength: 40px;
+favoritesDockArrow: 4px;
 recentChatsPhotoSize: 35px;
 recentChatsPhotoSkip: 11px;
 recentChatsPadding: 10px;

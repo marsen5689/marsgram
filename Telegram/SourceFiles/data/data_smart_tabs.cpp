@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_smart_tabs.h"
 
 #include "apiwrap.h"
+#include "core/marsgram_settings.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
@@ -24,19 +25,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "ui/filter_icons.h"
 
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+
 namespace Data {
 namespace {
 
 constexpr auto kEnabledPref = "smart_tabs_enabled"_cs;
 constexpr auto kListPref = "smart_tabs_list"_cs;
 constexpr auto kArchivePref = "smart_tabs_archive"_cs;
-constexpr auto kSerializeVersion = quint32(1);
+constexpr auto kSerializeVersion = quint32(2);
+constexpr auto kLabelsPref = "marsgram_chat_labels"_cs;
 constexpr auto kFilterIdBase = FilterId(-1000);
 constexpr auto kCount = int(SmartTab::kCount);
 
 class SmartTabsState final {
 public:
 	explicit SmartTabsState(not_null<Main::Session*> session);
+	std::vector<ChatLabel> labels;
+	void labelsChanged();
 
 	[[nodiscard]] bool enabled() const;
 	void setEnabled(bool enabled);
@@ -89,6 +97,10 @@ private:
 			<< quint8(entry.icon)
 			<< quint8(entry.enabled ? 1 : 0);
 	}
+	for (const auto &entry : list) {
+		stream << quint8(entry.tab) << quint8(entry.sort)
+			<< quint8(entry.ignoreMuted) << qint32(entry.label);
+	}
 	return result;
 }
 
@@ -104,7 +116,8 @@ private:
 	auto count = quint32();
 	stream >> version >> count;
 	if (stream.status() != QDataStream::Ok
-		|| version != kSerializeVersion) {
+		|| (version != 1 && version != kSerializeVersion)
+		|| count > quint32(serialized.size() / 3)) {
 		return result;
 	}
 	const auto maxIcon = quint8(Ui::FilterIcon::Edit);
@@ -121,6 +134,21 @@ private:
 		auto &entry = result[tab];
 		entry.icon = Ui::FilterIcon(icon);
 		entry.enabled = (enabled != 0);
+	}
+	if (version >= 2) {
+		for (auto i = quint32(); i != count; ++i) {
+			auto tab = quint8(), sort = quint8(), muted = quint8();
+			auto label = qint32();
+			stream >> tab >> sort >> muted >> label;
+			if (stream.status() != QDataStream::Ok) {
+				return DefaultList();
+			}
+			if (tab < kCount && sort < quint8(SmartSort::Count)) {
+				result[tab].sort = SmartSort(sort);
+				result[tab].ignoreMuted = muted != 0;
+				result[tab].label = label;
+			}
+		}
 	}
 	return result;
 }
@@ -214,6 +242,23 @@ SmartTabsState::SmartTabsState(not_null<Main::Session*> session)
 , _enabled(session->local().readPref<bool>(kEnabledPref, true))
 , _includeArchive(session->local().readPref<bool>(kArchivePref, true))
 , _list(DeserializeList(session->local().readPref<QByteArray>(kListPref))) {
+	const auto stored = QJsonDocument::fromJson(
+		session->local().readPref<QByteArray>(kLabelsPref)).array();
+	for (const auto &entry : stored) {
+		const auto data = entry.toObject();
+		auto label = ChatLabel{
+			.id = data.value(u"id"_q).toInt(),
+			.title = data.value(u"title"_q).toString(),
+			.color = QColor(data.value(u"color"_q).toString()),
+		};
+		if (!label.color.isValid() || label.id <= 0 || label.title.isEmpty()) {
+			continue;
+		}
+		for (const auto &id : data.value(u"peers"_q).toArray()) {
+			label.peers.emplace(DeserializePeerId(id.toString().toULongLong()));
+		}
+		labels.push_back(std::move(label));
+	}
 	refreshActiveIds();
 
 	using PeerFlag = PeerUpdate::Flag;
@@ -226,8 +271,9 @@ SmartTabsState::SmartTabsState(not_null<Main::Session*> session)
 		| PeerFlag::Name
 		| PeerFlag::ChannelAmIn
 		| PeerFlag::Migration
+		| PeerFlag::Notifications
 	) | rpl::filter([=](const PeerUpdate &) {
-		return !_activeIds.empty();
+		return !_activeIds.empty() || (_enabled && _list.front().sort != SmartSort::Date);
 	}) | rpl::on_next([=](const PeerUpdate &update) {
 		if (const auto history = _session->data().historyLoaded(
 				update.peer)) {
@@ -236,9 +282,9 @@ SmartTabsState::SmartTabsState(not_null<Main::Session*> session)
 	}, _lifetime);
 
 	_session->changes().historyUpdates(
-		HistoryUpdate::Flag::UnreadMentions
+		HistoryUpdate::Flag::UnreadMentions | HistoryUpdate::Flag::UnreadView
 	) | rpl::filter([=](const HistoryUpdate &) {
-		return !_activeIds.empty();
+		return !_activeIds.empty() || (_enabled && _list.front().sort != SmartSort::Date);
 	}) | rpl::on_next([=](const HistoryUpdate &update) {
 		refreshHistory(update.history);
 	}, _lifetime);
@@ -255,6 +301,7 @@ void SmartTabsState::setEnabled(bool enabled) {
 	_enabled = enabled;
 	_session->local().writePref<bool>(kEnabledPref, enabled);
 	applyChanges();
+	Core::MarsgramSettingsChanged(_session);
 }
 
 bool SmartTabsState::includeArchive() const {
@@ -267,6 +314,8 @@ void SmartTabsState::setIncludeArchive(bool include) {
 	}
 	_includeArchive = include;
 	_session->local().writePref<bool>(kArchivePref, include);
+	_changes.fire({});
+	Core::MarsgramSettingsChanged(_session);
 	if (!_activeIds.empty()) {
 		refreshHistories();
 		if (include) {
@@ -283,6 +332,7 @@ void SmartTabsState::setList(std::vector<SmartTabSettings> list) {
 	_list = std::move(list);
 	_session->local().writePref<QByteArray>(kListPref, SerializeList(_list));
 	applyChanges();
+	Core::MarsgramSettingsChanged(_session);
 }
 
 const std::vector<FilterId> &SmartTabsState::activeIds() const {
@@ -308,10 +358,17 @@ void SmartTabsState::refreshActiveIds() {
 void SmartTabsState::applyChanges() {
 	const auto was = _activeIds;
 	refreshActiveIds();
-	_changes.fire({});
-
 	const auto data = &_session->data();
 	const auto filters = &data->chatsFilters();
+	data->chatsList()->indexed()->resortByDate();
+	if (const auto folder = data->folderLoaded(Folder::kId)) {
+		folder->chatsList()->indexed()->resortByDate();
+	}
+	for (const auto id : _activeIds) {
+		filters->chatsList(id)->indexed()->resortByDate();
+	}
+	_changes.fire({});
+	data->chatsListChanged(nullptr);
 	for (const auto id : was) {
 		if (ranges::contains(_activeIds, id)) {
 			continue;
@@ -359,6 +416,64 @@ void SmartTabsState::refreshHistory(not_null<History*> history) {
 }
 
 } // namespace
+
+void SmartTabsState::labelsChanged() {
+	for (auto &entry : _list) {
+		if (entry.label && !ranges::contains(labels, entry.label, &ChatLabel::id)) {
+			entry.label = 0;
+		}
+	}
+	_session->local().writePref<QByteArray>(kListPref, SerializeList(_list));
+	_changes.fire({});
+	refreshHistories();
+}
+
+const std::vector<ChatLabel> &ChatLabels(not_null<Main::Session*> session) {
+	return Lookup(session).labels;
+}
+
+void SetChatLabels(not_null<Main::Session*> session, std::vector<ChatLabel> labels) {
+	auto &state = Lookup(session);
+	auto array = QJsonArray();
+	auto affected = base::flat_set<PeerId>();
+	for (const auto &label : state.labels) {
+		for (const auto id : label.peers) {
+			affected.emplace(id);
+		}
+	}
+	for (const auto &label : labels) {
+		auto ids = QJsonArray();
+		for (const auto id : label.peers) {
+			ids.append(QString::number(SerializePeerId(id)));
+			affected.emplace(id);
+		}
+		array.append(QJsonObject{
+			{ u"id"_q, label.id },
+			{ u"title"_q, label.title },
+			{ u"color"_q, label.color.name() },
+			{ u"peers"_q, ids },
+		});
+	}
+	session->local().writePref<QByteArray>(
+		kLabelsPref, QJsonDocument(array).toJson(QJsonDocument::Compact));
+	state.labels = std::move(labels);
+	state.labelsChanged();
+	for (const auto id : affected) {
+		if (const auto history = session->data().historyLoaded(id)) {
+			history->updateChatListEntry();
+		}
+	}
+}
+
+SmartTabSettings SmartOrder(not_null<Main::Session*> session, FilterId filter) {
+	if (filter && !IsSmartTabFilterId(filter)) {
+		return {};
+	}
+	const auto &state = Lookup(session);
+	return state.enabled()
+		? state.list().at(filter ? kFilterIdBase - filter : 0)
+		: SmartTabSettings();
+}
 
 bool SmartTabsEnabled(not_null<Main::Session*> session) {
 	return Lookup(session).enabled();
@@ -426,6 +541,14 @@ bool SmartTabContains(
 			return false;
 		} else if (history->folder()
 			&& !Lookup(&history->session()).includeArchive()) {
+			return false;
+		}
+	}
+	const auto &state = Lookup(&history->session());
+	const auto label = state.list().at(kFilterIdBase - id).label;
+	if (label) {
+		const auto i = ranges::find(state.labels, label, &ChatLabel::id);
+		if (i == end(state.labels) || !i->peers.contains(history->peer->id)) {
 			return false;
 		}
 	}

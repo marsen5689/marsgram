@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/stickers_emoji_pack.h"
 #include "chat_helpers/stickers_gift_box_pack.h"
 #include "core/application.h"
+#include "core/marsgram_settings.h"
 #include "data/components/credits.h"
 #include "data/components/ephemeral_messages.h"
 #include "data/components/factchecks.h"
@@ -207,6 +208,7 @@ Session::Session(
 	}, lifetime());
 
 	crl::on_main_queue(this, { [=] {
+		Core::StartMarsgramSettings(this);
 		using Flag = Data::PeerUpdate::Flag;
 		changes().peerUpdates(
 			_user,

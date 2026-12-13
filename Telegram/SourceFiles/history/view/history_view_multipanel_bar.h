@@ -14,6 +14,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class History;
 class PeerData;
+class QJsonObject;
+
+namespace Main {
+class Session;
+} // namespace Main
 
 namespace Data {
 class ForumTopic;
@@ -32,6 +37,12 @@ class SessionController;
 } // namespace Window
 
 namespace HistoryView {
+
+[[nodiscard]] QJsonObject MultipanelSettings(not_null<Main::Session*> session);
+[[nodiscard]] bool ValidMultipanelSettings(const QJsonObject &settings);
+void ApplyMultipanelSettings(
+	not_null<Main::Session*> session,
+	const QJsonObject &settings);
 
 void MultipanelSettingsBox(
 	not_null<Ui::GenericBox*> box,

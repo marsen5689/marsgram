@@ -233,6 +233,9 @@ public:
 	void setGroupByRole(bool grouped);
 	[[nodiscard]] rpl::producer<bool> groupByRoleValue() const;
 	[[nodiscard]] rpl::producer<bool> groupByRoleAvailableValue() const;
+	[[nodiscard]] const ParticipantsAdditionalData &participantDetails() const {
+		return _additional;
+	}
 
 	void setStoriesShown(bool shown);
 

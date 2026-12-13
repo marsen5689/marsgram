@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unique_qptr.h"
 #include "base/unixtime.h"
 #include "boxes/filters/edit_filter_chats_list.h"
+#include "boxes/filters/smart_tabs_box.h"
 #include "boxes/peers/add_bot_to_chat_box.h"
 #include "boxes/peers/add_participants_box.h"
 #include "boxes/peers/edit_contact_box.h"
@@ -70,6 +71,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_histories.h"
 #include "data/data_foreign_chats.h"
 #include "data/data_marsgram.h"
+#include "data/data_marsgram_layout.h"
 #include "data/data_media_types.h"
 #include "data/data_peer_values.h"
 #include "data/data_poll.h"
@@ -2125,33 +2127,76 @@ void Filler::addVideoChat() {
 void Filler::fillContextMenuActions() {
 	const auto history = _request.key.history();
 	const auto channel = history ? history->peer->asChannel() : nullptr;
+	const auto order = Data::MarsgramOrderFor(
+		&_controller->session(),
+		Data::MarsgramLayout::Chat);
+	if (history && !_topic) {
+		const auto controller = _controller;
+		const auto peer = history->peer.get();
+		_addAction(tr::lng_marsgram_labels(tr::now), [=] {
+			controller->show(Box(ChatLabelsBox, controller, peer));
+		}, &st::menuIconTagFilter);
+	}
+	if (history && !_topic && Data::MarsgramFeatureEnabled(
+			&_controller->session(), Data::MarsgramFeature::FavoritesBar)) {
+		const auto peer = history->peer;
+		const auto favorite = ranges::contains(
+			Data::FavoriteChats(&peer->session()), peer->id);
+		_addAction(favorite
+			? tr::lng_faved_stickers_remove(tr::now)
+			: tr::lng_faved_stickers_add(tr::now),
+			[=] { Data::ToggleFavoriteChat(peer); },
+			favorite ? &st::menuIconUnfave : &st::menuIconFave);
+	}
 	if (channel && !channel->amIn() && !history->inChatList()) {
-		addNewWindow(false);
+		if (order.shown(u"window"_q)) {
+			addNewWindow(false);
+		}
 		return;
 	}
-	addNewWindow();
-	addUngroup();
-	addHidePromotion();
-	addToggleArchive();
-	addTogglePin();
-	if (ViewProfileInChatsListContextMenu.value()) {
-		addInfo();
-	}
-	addToggleMuteSubmenu(false);
-	addToggleUnreadMark();
-	addSendReadReceipt();
-	addToggleTopicClosed();
-	addToggleFolder();
-	addToAnotherAccount();
-	if (const auto user = _peer->asUser()) {
-		if (!user->isContact()) {
-			addBlockUser();
+	for (const auto &key : order.keys) {
+		if (key == u"window"_q) {
+			if (order.shown(key)) {
+				addNewWindow(order == Data::DefaultMarsgramOrder(
+					Data::MarsgramLayout::Chat));
+			}
+			addUngroup();
+			addHidePromotion();
+		} else if (key == u"folder"_q) {
+			addToggleTopicClosed();
+			if (order.shown(key)) {
+				addToggleFolder();
+			}
+		} else if (key == u"block"_q) {
+			const auto user = _peer->asUser();
+			if (order.shown(key) && user && !user->isContact()) {
+				addBlockUser();
+			}
+			addBanFromChannel();
+		} else if (!order.shown(key)) {
+			continue;
+		} else if (key == u"archive"_q) {
+			addToggleArchive();
+		} else if (key == u"pin"_q) {
+			addTogglePin();
+		} else if (key == u"info"_q && ViewProfileInChatsListContextMenu.value()) {
+			addInfo();
+		} else if (key == u"mute"_q) {
+			addToggleMuteSubmenu(false);
+		} else if (key == u"unread"_q) {
+			addToggleUnreadMark();
+		} else if (key == u"receipt"_q) {
+			addSendReadReceipt();
+		} else if (key == u"account"_q) {
+			addToAnotherAccount();
+		} else if (key == u"clear"_q) {
+			addClearHistory();
+		} else if (key == u"delete"_q) {
+			addDeleteChat();
+		} else if (key == u"leave"_q) {
+			addLeaveChat();
 		}
 	}
-	addBanFromChannel();
-	addClearHistory();
-	addDeleteChat();
-	addLeaveChat();
 	addDeleteTopic();
 }
 

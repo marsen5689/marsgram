@@ -12,12 +12,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_marsgram.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
+#include "data/data_smart_tabs.h"
+#include "storage/storage_account.h"
+#include "base/timer.h"
 #include "dialogs/dialogs_common.h"
 #include "history/history.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "settings/sections/settings_marsgram.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/qt_object_factory.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
@@ -27,11 +31,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_widgets.h"
 
 #include <QtWidgets/QApplication>
+#include <algorithm>
+#include <array>
 
 namespace Dialogs {
 namespace {
 
-constexpr auto kMaxItems = 20;
+constexpr auto kMaxItems = 100;
 constexpr auto kMaxHidden = 100;
 constexpr auto kMaxCounter = 99;
 
@@ -211,11 +217,13 @@ void PaintBadges(
 
 RecentChatsBar::RecentChatsBar(
 	QWidget *parent,
-	not_null<Window::SessionController*> controller)
+	not_null<Window::SessionController*> controller,
+	bool favorites)
 : RpWidget(parent)
 , _controller(controller)
 , _session(&controller->session())
-, _pinned(Data::RecentChatsPinned(_session))
+, _favorites(favorites)
+, _pinned(favorites ? std::vector<PeerId>() : Data::RecentChatsPinned(_session))
 , _hidden(Data::RecentChatsHidden(_session)) {
 	setMouseTracking(true);
 
@@ -241,7 +249,7 @@ RecentChatsBar::RecentChatsBar(
 	using Feature = Data::MarsgramFeature;
 	Data::MarsgramFeatureValue(
 		_session,
-		Feature::RecentChatsBar
+		_favorites ? Feature::FavoritesBar : Feature::RecentChatsBar
 	) | rpl::on_next([=](bool enabled) {
 		_enabled = enabled;
 		refreshEmpty();
@@ -255,6 +263,21 @@ RecentChatsBar::RecentChatsBar(
 		update();
 	}, lifetime());
 
+	Data::MarsgramFeatureValue(_session, Feature::RecentNames
+	) | rpl::on_next([=](bool names) {
+		_names = names;
+		applyPhotoSize(Data::RecentChatsPhotoSize(_session));
+	}, lifetime());
+	Data::FavoriteChatsChanged(_session) | rpl::on_next([=] {
+		itemsChanged();
+	}, lifetime());
+	Data::RecentLimitValue(_session) | rpl::on_next([=] {
+		itemsChanged();
+	}, lifetime());
+	Data::MarsgramFeatureValue(_session, Feature::RecentExcludeFavorites
+	) | rpl::on_next([=] {
+		itemsChanged();
+	}, lifetime());
 	const auto appendUnpinned = [&](not_null<PeerData*> peer) {
 		if (int(_items.size()) - int(_pinned.size()) >= kMaxItems
 			|| hasPeer(peer)
@@ -264,27 +287,31 @@ RecentChatsBar::RecentChatsBar(
 		peer->loadUserpic();
 		_items.push_back({ peer, {} });
 	};
-	if (const auto saved = Data::RecentChatsHistory(_session)) {
-		for (const auto &peerId : *saved) {
-			if (ValidPeerId(peerId)) {
-				appendUnpinned(_session->data().peer(peerId));
+	if (!_favorites && Data::MarsgramFeatureEnabled(
+			_session, Feature::RecentRemember)) {
+		if (const auto saved = Data::RecentChatsHistory(_session)) {
+			for (const auto &peerId : *saved) {
+				if (ValidPeerId(peerId)) {
+					appendUnpinned(_session->data().peer(peerId));
+				}
+			}
+		} else {
+			for (const auto &peer : _session->recentPeers().list()) {
+				appendUnpinned(peer);
 			}
 		}
-	} else {
-		for (const auto &peer : _session->recentPeers().list()) {
-			appendUnpinned(peer);
-		}
-		if (int(_items.size()) > int(_pinned.size())) {
-			saveHistory();
-		}
 	}
-	refreshEmpty();
+	itemsChanged();
 
-	Data::RecentChatPushed(
-		_session
-	) | rpl::on_next([=](not_null<PeerData*> peer) {
-		pushPeer(peer);
-	}, lifetime());
+	if (!_favorites) {
+		Data::RecentChatPushed(_session) | rpl::on_next([=](not_null<PeerData*> peer) {
+			pushPeer(peer);
+		}, lifetime());
+		Data::MarsgramFeatureValue(_session, Feature::RecentRemember
+		) | rpl::on_next([=] {
+			saveHistory();
+		}, lifetime());
+	}
 
 	_session->downloaderTaskFinished(
 	) | rpl::on_next([=] {
@@ -326,12 +353,42 @@ bool RecentChatsBar::isPinned(not_null<PeerData*> peer) const {
 }
 
 void RecentChatsBar::refreshEmpty() {
-	_empty = !_enabled || _items.empty();
+	_empty = !_enabled || _visible.empty();
+}
+
+void RecentChatsBar::rebuildVisible() {
+	const auto favorites = Data::FavoriteChats(_session);
+	if (_favorites) {
+		_items.clear();
+		for (const auto id : favorites) {
+			if (ValidPeerId(id)) {
+				const auto peer = _session->data().peer(id);
+				peer->loadUserpic();
+				_items.push_back({ peer, {} });
+			}
+		}
+	}
+	const auto exclude = !_favorites && Data::MarsgramFeatureEnabled(
+		_session, Data::MarsgramFeature::RecentExcludeFavorites);
+	auto left = Data::RecentLimit(_session);
+	_visible.clear();
+	for (auto i = 0; i < int(_items.size()); ++i) {
+		if (exclude && ranges::contains(favorites, _items[i].peer->id)) {
+			continue;
+		}
+		if (!_favorites && i >= int(_pinned.size())) {
+			if (left == 0) {
+				break;
+			}
+			--left;
+		}
+		_visible.push_back(i);
+	}
 }
 
 void RecentChatsBar::applyPhotoSize(int size) {
 	_metrics = ComputeMetrics(size);
-	resize(width(), _metrics.height);
+	resize(width(), _metrics.height + (_names ? _metrics.font->height : 0));
 	_scrollX = std::clamp(_scrollX, 0, maxScrollX());
 	update();
 }
@@ -349,6 +406,9 @@ RecentChatsBar::~RecentChatsBar() {
 }
 
 void RecentChatsBar::pushPeer(not_null<PeerData*> peer) {
+	if (_favorites) {
+		return;
+	}
 	const auto i = ranges::find(_hidden, peer->id);
 	if (i != end(_hidden)) {
 		_hidden.erase(i);
@@ -382,6 +442,7 @@ void RecentChatsBar::addPeer(not_null<PeerData*> peer) {
 		}
 	}
 
+	rebuildVisible();
 	refreshEmpty();
 	scrollToStart();
 	update();
@@ -454,6 +515,10 @@ void RecentChatsBar::hidePeer(PeerId peerId) {
 }
 
 void RecentChatsBar::saveHistory() const {
+	if (!Data::MarsgramFeatureEnabled(_session, Data::MarsgramFeature::RecentRemember)) {
+		Data::SetRecentChatsHistory(_session, {});
+		return;
+	}
 	auto history = std::vector<PeerId>();
 	const auto pinned = int(_pinned.size());
 	const auto count = std::min(int(_items.size()) - pinned, kMaxItems);
@@ -467,6 +532,7 @@ void RecentChatsBar::saveHistory() const {
 }
 
 void RecentChatsBar::itemsChanged() {
+	rebuildVisible();
 	_hoveredIndex = _pressedIndex = -1;
 	setCursor(style::cur_default);
 	Ui::Tooltip::Hide();
@@ -476,11 +542,11 @@ void RecentChatsBar::itemsChanged() {
 }
 
 int RecentChatsBar::contentWidth() const {
-	if (_items.empty()) {
+	if (_visible.empty()) {
 		return 0;
 	}
 	return _metrics.padding * 2
-		+ int(_items.size()) * (_metrics.photo + _metrics.skip)
+		+ int(_visible.size()) * (_metrics.photo + _metrics.skip)
 		- _metrics.skip;
 }
 
@@ -500,14 +566,14 @@ int RecentChatsBar::itemAt(QPoint pos) const {
 	}
 	const auto radius = size / 2;
 	const auto cy = photoTop + radius;
-	for (auto i = 0; i != int(_items.size()); ++i) {
+	for (auto i = 0; i != int(_visible.size()); ++i) {
 		const auto rawX = itemLeft(i) - _scrollX;
 		const auto x = rtl() ? (width() - rawX - size) : rawX;
 		const auto cx = x + radius;
 		const auto dx = pos.x() - cx;
 		const auto dy = pos.y() - cy;
 		if (dx * dx + dy * dy <= radius * radius) {
-			return i;
+			return _visible[i];
 		}
 	}
 	return -1;
@@ -527,15 +593,39 @@ void RecentChatsBar::paintEvent(QPaintEvent *e) {
 	const auto reach = _metrics.badgeShift
 		+ st::recentChatsBadgeOutline
 		+ _metrics.padding;
-	for (auto i = 0; i != int(_items.size()); ++i) {
+	for (auto i = 0; i != int(_visible.size()); ++i) {
 		const auto rawX = itemLeft(i) - _scrollX;
 		const auto x = rtl() ? (width() - rawX - size) : rawX;
 		if (x + size + reach < 0 || x - reach > width()) {
 			continue;
 		}
 		const auto y = photoTop();
-		auto &item = _items[i];
+		auto &item = _items[_visible[i]];
 		item.peer->paintUserpicLeft(p, item.userpicView, rawX, y, width(), size);
+		if (_favorites) {
+			p.save();
+			p.setRenderHint(QPainter::Antialiasing);
+			p.setPen(QPen(st::dialogsBg->c, st::lineWidth));
+			auto left = x;
+			for (const auto &label : Data::ChatLabels(_session)) {
+				if (label.peers.contains(item.peer->id)) {
+					const auto d = _metrics.badgeIcon;
+					p.setBrush(label.color);
+					p.drawEllipse(QRect(left, y, d, d));
+					left += d;
+					if (left + d > x + size) break;
+				}
+			}
+			p.restore();
+		}
+		if (_names) {
+			p.setFont(_metrics.font);
+			p.setPen(st::windowFg);
+			p.drawText(
+				QRect(x, y + size, size, _metrics.font->height),
+				style::al_center,
+				_metrics.font->elided(item.peer->name(), size));
+		}
 
 		PaintBadges(
 			p,
@@ -578,6 +668,17 @@ void RecentChatsBar::mouseMoveEvent(QMouseEvent *e) {
 			Ui::Tooltip::Hide();
 		}
 		if (_dragging) {
+			if (_favorites && _pressedIndex >= 0) {
+				const auto target = itemAt(e->pos());
+				if (target >= 0 && target != _pressedIndex) {
+					auto item = std::move(_items[_pressedIndex]);
+					_items.erase(begin(_items) + _pressedIndex);
+					_items.insert(begin(_items) + target, std::move(item));
+					_pressedIndex = target;
+					update();
+				}
+				return;
+			}
 			const auto dx = e->pos().x() - _pressPos.x();
 			_scrollX = std::clamp(_scrollStart - (rtl() ? -dx : dx), 0, maxScrollX());
 			update();
@@ -599,6 +700,13 @@ void RecentChatsBar::mouseMoveEvent(QMouseEvent *e) {
 
 void RecentChatsBar::mouseReleaseEvent(QMouseEvent *e) {
 	if (e->button() == Qt::LeftButton) {
+		if (_favorites && _dragging && _pressedIndex >= 0) {
+			auto ids = std::vector<PeerId>();
+			for (const auto &item : _items) {
+				ids.push_back(item.peer->id);
+			}
+			Data::SetFavoriteChats(_session, std::move(ids));
+		}
 		if (!_dragging && _pressedIndex >= 0 && _pressedIndex == itemAt(e->pos())) {
 			const auto peer = _items[_pressedIndex].peer;
 			_peerClicked.fire_copy(peer);
@@ -681,6 +789,16 @@ void RecentChatsBar::contextMenuEvent(QContextMenuEvent *e) {
 			},
 			&st::menuIconNewWindow);
 	}
+	const auto favorite = ranges::contains(Data::FavoriteChats(session), peer->id);
+	_menu->addAction(
+		favorite ? tr::lng_faved_stickers_remove(tr::now) : tr::lng_faved_stickers_add(tr::now),
+		[=] { Data::ToggleFavoriteChat(peer); },
+		favorite ? &st::menuIconUnfave : &st::menuIconFave);
+	if (_favorites) {
+		_menu->popup(e->globalPos());
+		e->accept();
+		return;
+	}
 	_menu->addAction(
 		(pinned
 			? tr::lng_context_unpin_from_top(tr::now)
@@ -715,6 +833,151 @@ void RecentChatsBar::contextMenuEvent(QContextMenuEvent *e) {
 	}, &st::menuIconCancel);
 	_menu->popup(e->globalPos());
 	e->accept();
+}
+
+namespace {
+
+class FavoritesDock final : public Ui::RpWidget {
+public:
+	FavoritesDock(
+		not_null<Ui::RpWidget*> parent,
+		not_null<Window::SessionController*> controller)
+	: RpWidget(parent)
+	, _controller(controller)
+	, _bar(Ui::CreateChild<RecentChatsBar>(this, controller, true))
+	, _hide([=] {
+		if (!underMouse() && !QApplication::activePopupWidget()) {
+			_open = false;
+			layoutDock();
+		} else if (!underMouse()) {
+			_hide.callOnce(300);
+		}
+	}) {
+		const auto session = &controller->session();
+		const auto saved = session->local().readPref<int>("marsgram_dock", 1500);
+		_edge = std::clamp(saved / 1000, 0, 3);
+		_fraction = std::clamp(saved % 1000, 0, 999);
+		setCursor(Qt::SizeAllCursor);
+		setAccessibleName(tr::lng_marsgram_favorites(tr::now));
+		_bar->peerClicked() | rpl::on_next([=](not_null<PeerData*> peer) {
+			_open = false;
+			layoutDock();
+			if ((QApplication::keyboardModifiers() & Qt::ShiftModifier)
+				&& Data::MarsgramFeatureEnabled(session, Data::MarsgramFeature::MultiChat)) {
+				controller->openInSplitPane(peer->owner().history(peer));
+			} else {
+				controller->showPeerHistory(peer, Window::SectionShow::Way::ClearStack);
+			}
+		}, lifetime());
+		parent->sizeValue() | rpl::on_next([=] { layoutDock(); }, lifetime());
+		_bar->heightValue() | rpl::on_next([=] { layoutDock(); }, lifetime());
+		_bar->emptyValue() | rpl::on_next([=](bool empty) {
+			if (empty) _open = false;
+			layoutDock();
+			setVisible(!empty);
+		}, lifetime());
+		Data::FavoriteChatsChanged(session) | rpl::on_next([=] {
+			layoutDock();
+		}, lifetime());
+		Data::SmartTabsChanged(session) | rpl::on_next([=] {
+			_bar->update();
+		}, lifetime());
+	}
+
+private:
+	void layoutDock() {
+		const auto w = parentWidget()->width();
+		const auto h = parentWidget()->height();
+		const auto side = _edge < 2;
+		const auto thin = st::favoritesDockWidth;
+		const auto longSide = st::favoritesDockLength;
+		const auto extent = side ? h : w;
+		const auto offset = std::max(0, extent - longSide) * _fraction / 999;
+		auto handle = side
+			? QRect(_edge ? w - thin : 0, offset, thin, longSide)
+			: QRect(offset, _edge == 2 ? 0 : h - thin, longSide, thin);
+		const auto bw = std::min(_bar->preferredWidth(), std::max(0, w - (side ? thin : 0)));
+		const auto bh = _bar->height();
+		const auto panel = QRect(
+			side ? (_edge ? w - thin - bw : thin)
+				: std::clamp(handle.center().x() - bw / 2, 0, w - bw),
+			side ? std::clamp(handle.center().y() - bh / 2, 0, std::max(0, h - bh))
+				: (_edge == 2 ? thin : h - thin - bh),
+			bw, bh);
+		const auto bounds = _open ? handle.united(panel) : handle;
+		_handle = handle.translated(-bounds.topLeft());
+		setGeometry(bounds);
+		_bar->setGeometry(panel.translated(-bounds.topLeft()));
+		_bar->setVisible(_open);
+		auto mask = QRegion(_handle);
+		if (_open) mask += _bar->geometry();
+		setMask(mask);
+		update();
+	}
+	void enterEventHook(QEnterEvent*) override {
+		_hide.cancel();
+		if (!_drag) {
+			_open = true;
+			layoutDock();
+		}
+	}
+	void leaveEventHook(QEvent*) override {
+		_hide.callOnce(300);
+	}
+	void mousePressEvent(QMouseEvent *e) override {
+		if (e->button() == Qt::LeftButton) {
+			_start = e->globalPos();
+			_drag = true;
+		}
+	}
+	void mouseMoveEvent(QMouseEvent *e) override {
+		if (!_drag || (e->globalPos() - _start).manhattanLength()
+				< QApplication::startDragDistance()) return;
+		_open = false;
+		const auto p = parentWidget()->mapFromGlobal(e->globalPos());
+		const auto w = parentWidget()->width();
+		const auto h = parentWidget()->height();
+		const auto distances = std::array{ p.x(), w - p.x(), p.y(), h - p.y() };
+		_edge = int(std::min_element(begin(distances), end(distances)) - begin(distances));
+		const auto span = std::max(1, (_edge < 2 ? h : w) - st::favoritesDockLength);
+		const auto pos = (_edge < 2 ? p.y() : p.x()) - st::favoritesDockLength / 2;
+		_fraction = std::clamp(pos, 0, span) * 999 / span;
+		layoutDock();
+	}
+	void mouseReleaseEvent(QMouseEvent*) override {
+		if (!_drag) return;
+		_drag = false;
+		_controller->session().local().writePref<int>(
+			"marsgram_dock", _edge * 1000 + _fraction);
+	}
+	void paintEvent(QPaintEvent*) override {
+		auto p = QPainter(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		p.fillRect(_handle, st::windowActiveTextFg->c);
+		p.translate(_handle.center());
+		p.rotate(_edge == 0 ? 0 : _edge == 1 ? 180 : _edge == 2 ? 90 : -90);
+		const auto d = st::favoritesDockArrow;
+		p.setPen(QPen(st::windowBg->c, st::lineWidth * 2));
+		p.drawLine(-d / 2, -d, d / 2, 0);
+		p.drawLine(d / 2, 0, -d / 2, d);
+	}
+	const not_null<Window::SessionController*> _controller;
+	RecentChatsBar *_bar = nullptr;
+	base::Timer _hide;
+	QPoint _start;
+	QRect _handle;
+	int _edge = 1;
+	int _fraction = 500;
+	bool _drag = false;
+	bool _open = false;
+};
+
+} // namespace
+
+Ui::RpWidget *CreateFavoritesDock(
+		not_null<Ui::RpWidget*> parent,
+		not_null<Window::SessionController*> controller) {
+	return Ui::CreateChild<FavoritesDock>(parent, controller);
 }
 
 } // namespace Dialogs

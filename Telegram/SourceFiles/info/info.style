@@ -660,6 +660,17 @@ infoMembersSearch: IconButton(infoMembersButton) {
 	icon: icon {{ "info/info_search", windowBoldFg }};
 	iconOver: icon {{ "info/info_search", windowBoldFg }};
 }
+infoMembersFilterIcon: icon {
+	{ size(20px, 14px), transparent },
+	{ size(20px, 2px), windowBoldFg },
+	{ size(14px, 2px), windowBoldFg, point(3px, 6px) },
+	{ size(8px, 2px), windowBoldFg, point(6px, 12px) },
+};
+infoMembersFilter: IconButton(infoMembersButton) {
+	icon: infoMembersFilterIcon;
+	iconOver: infoMembersFilterIcon;
+}
+infoMembersFilterCheck: icon {{ "profile_verified_check", windowActiveTextFg }};
 infoMembersSearchField: InputField(defaultMultiSelectSearchField) {
 }
 infoMembersCancelSearch: CrossButton {
@@ -947,6 +958,16 @@ topBarMenuToggle: IconButton(topBarSearch) {
 topBarCall: IconButton(topBarSearch) {
 	icon: icon {{ "top_bar_call", menuIconFg }};
 	iconOver: icon {{ "top_bar_call", menuIconFgOver }};
+}
+topBarMarsgramVideo: IconButton(topBarSearch) {
+	icon: icon {{ "menu/video_chat", menuIconFg }};
+	iconOver: icon {{ "menu/video_chat", menuIconFgOver }};
+	iconPosition: point(-1px, -1px);
+}
+topBarMarsgramSplit: IconButton(topBarSearch) {
+	icon: icon {{ "menu/new_window", menuIconFg }};
+	iconOver: icon {{ "menu/new_window", menuIconFgOver }};
+	iconPosition: point(-1px, -1px);
 }
 topBarGroupCall: IconButton(topBarSearch) {
 	icon: icon {{ "top_bar_group_call", menuIconFg }};

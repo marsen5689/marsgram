@@ -183,7 +183,8 @@
 "lng_marsgram_recent_remember" = "Запоминать недавние чаты после перезапуска";
 "lng_marsgram_labels" = "Метки чатов";
 "lng_marsgram_label_new" = "Создать метку";
-"lng_marsgram_label_color" = "Цвет (#RRGGBB)";
+"lng_marsgram_label_preview" = "Предпросмотр метки";
+"lng_marsgram_label_custom" = "Выбрать свой цвет";
 "lng_marsgram_sort_date" = "По последнему сообщению";
 "lng_marsgram_sort_count" = "По количеству непрочитанных";
 "lng_marsgram_sort_unread" = "Сначала непрочитанные";

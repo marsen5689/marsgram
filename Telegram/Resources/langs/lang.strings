@@ -1031,7 +1031,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_marsgram_recent_remember" = "Remember recent chats after restart";
 "lng_marsgram_labels" = "Chat labels";
 "lng_marsgram_label_new" = "Create label";
-"lng_marsgram_label_color" = "Color (#RRGGBB)";
+"lng_marsgram_label_preview" = "Label preview";
+"lng_marsgram_label_custom" = "Choose custom color";
 "lng_marsgram_sort_date" = "Latest message";
 "lng_marsgram_sort_count" = "Most unread messages";
 "lng_marsgram_sort_unread" = "Unread chats first";

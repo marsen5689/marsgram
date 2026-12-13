@@ -141,6 +141,11 @@ newGroupDescription: InputField(defaultInputField) {
 	heightMax: 116px;
 }
 
+chatLabelCell: 38px;
+chatLabelDot: 28px;
+chatLabelStroke: 2px;
+chatLabelPreviewPadding: 14px;
+
 themeWarningWidth: boxWideWidth;
 themeWarningHeight: 150px;
 themeWarningTextTop: 60px;

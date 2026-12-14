@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marsgram</title>
+<meta name="description" content="Marsgram is an unofficial desktop client for Telegram with Split View, smart chat tabs and extra tools.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Ccircle cx='256' cy='256' r='256' fill='%2323ACFD'/%3E%3C/svg%3E">
+<style>
+:root {
+	--bg: #ffffff;
+	--fg: #111418;
+	--muted: #6b7280;
+	--line: #e6e8eb;
+	--accent: #14a0fd;
+	--card: #f7f8fa;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #0f1114;
+		--fg: #eceef1;
+		--muted: #8b93a1;
+		--line: #23272e;
+		--card: #171a1f;
+	}
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--fg);
+	font: 16px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+:root[data-lang="en"] [lang="ru"],
+:root[data-lang="ru"] [lang="en"] { display: none; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 880px; margin: 0 auto; padding: 0 24px; }
+header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 20px 0;
+}
+.brand {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-weight: 600;
+	color: var(--fg);
+}
+.brand svg { width: 28px; height: 28px; }
+nav { display: flex; align-items: center; gap: 20px; font-size: 14px; }
+nav a { color: var(--muted); }
+.lang {
+	display: inline-flex;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	overflow: hidden;
+}
+.lang button {
+	border: 0;
+	background: none;
+	color: var(--muted);
+	font: inherit;
+	font-size: 13px;
+	padding: 4px 10px;
+	cursor: pointer;
+}
+.lang button[aria-pressed="true"] { background: var(--card); color: var(--fg); }
+.hero { padding: 72px 0 56px; text-align: center; }
+.hero svg { width: 88px; height: 88px; }
+h1 {
+	margin: 24px 0 12px;
+	font-size: 44px;
+	line-height: 1.15;
+	letter-spacing: -0.02em;
+	font-weight: 700;
+}
+.lead { max-width: 560px; margin: 0 auto; color: var(--muted); font-size: 18px; }
+.actions { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 32px; }
+.button {
+	display: inline-block;
+	padding: 10px 20px;
+	border-radius: 10px;
+	border: 1px solid var(--line);
+	color: var(--fg);
+	font-weight: 500;
+}
+.button:hover { text-decoration: none; border-color: var(--muted); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.button.primary:hover { opacity: 0.9; }
+.note { margin-top: 20px; color: var(--muted); font-size: 13px; }
+section { padding: 48px 0; border-top: 1px solid var(--line); }
+h2 { margin: 0 0 28px; font-size: 24px; letter-spacing: -0.01em; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+.grid.has-video { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.card video {
+	display: block;
+	width: 100%;
+	aspect-ratio: 16 / 10;
+	object-fit: cover;
+	margin-bottom: 16px;
+	border-radius: 8px;
+	background: var(--line);
+	cursor: zoom-in;
+}
+.card video[hidden] { display: none; }
+.card video:fullscreen { object-fit: contain; cursor: auto; border-radius: 0; background: #000; }
+.card { background: var(--card); border-radius: 14px; padding: 20px; }
+.card h3 { margin: 0 0 6px; font-size: 16px; }
+.card p { margin: 0; color: var(--muted); font-size: 14px; }
+.plain { margin: 0; padding: 0; list-style: none; color: var(--muted); }
+.plain li { padding: 6px 0; }
+.plain b { color: var(--fg); font-weight: 600; }
+footer { padding: 32px 0 48px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+footer p { margin: 0 0 8px; }
+@media (max-width: 560px) {
+	h1 { font-size: 34px; }
+	nav a { display: none; }
+	.hero { padding: 48px 0 40px; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+	<defs>
+		<linearGradient id="logo-bg" x1="0.35" y1="0" x2="0.65" y2="1">
+			<stop offset="0" stop-color="#33B9FD"/>
+			<stop offset="1" stop-color="#14A0FD"/>
+		</linearGradient>
+		<symbol id="logo" viewBox="0 0 512 512">
+			<circle cx="256" cy="256" r="256" fill="url(#logo-bg)"/>
+			<path fill="#FFFFFF" d="M256 224.42 C240.94 224.42 210.54 162.23 175.82 164.65 C164.35 165.45 155.52 169.65 148.41 178.84 C143.87 184.72 140.74 192.32 138.23 199.27 C130.72 220.12 125.62 243.95 119.94 265.52 C115.83 281.15 106.34 311 106.95 326.22 C107.35 336.26 110.8 345.07 119.84 350.33 C128.3 355.25 139.71 356.24 149.24 354.95 C158.56 353.7 167.35 350.26 173.81 343.18 C186.41 329.35 189.45 298.72 192.28 280.4 C192.97 275.96 193.41 269.11 194.77 265.07 C195.42 263.13 196.81 260.83 199.04 260.54 C208.74 259.26 230.84 314.37 256 314.37 C281.16 314.37 303.26 259.26 312.96 260.54 C315.19 260.83 316.58 263.13 317.23 265.07 C318.59 269.11 319.03 275.96 319.72 280.4 C322.55 298.72 325.59 329.35 338.19 343.18 C344.65 350.26 353.44 353.7 362.76 354.95 C372.29 356.24 383.7 355.25 392.16 350.33 C401.2 345.07 404.65 336.26 405.05 326.22 C405.66 311 396.17 281.15 392.06 265.52 C386.38 243.95 381.28 220.12 373.77 199.27 C371.26 192.32 368.13 184.72 363.59 178.84 C356.48 169.65 347.65 165.45 336.18 164.65 C301.46 162.23 271.06 224.42 256 224.42Z"/>
+		</symbol>
+	</defs>
+</svg>
+
+<div class="wrap">
+	<header>
+		<a class="brand" href="./"><svg><use href="#logo"/></svg>Marsgram</a>
+		<nav>
+			<a href="#features"><span lang="en">Features</span><span lang="ru">Возможности</span></a>
+			<a href="#privacy"><span lang="en">Privacy</span><span lang="ru">Конфиденциальность</span></a>
+			<a href="https://github.com/marsen5689/marsgram">GitHub</a>
+			<span class="lang">
+				<button type="button" data-set-lang="en" aria-pressed="true">EN</button>
+				<button type="button" data-set-lang="ru" aria-pressed="false">RU</button>
+			</span>
+		</nav>
+	</header>
+
+	<main>
+		<div class="hero">
+			<svg><use href="#logo"/></svg>
+			<h1>Marsgram</h1>
+			<p class="lead">
+				<span lang="en">An unofficial desktop client for Telegram with tools for people who keep many chats open.</span>
+				<span lang="ru">Неофициальный клиент для Telegram на компьютере с инструментами для тех, у кого открыто много чатов.</span>
+			</p>
+			<div class="actions">
+				<a class="button primary" href="https://github.com/marsen5689/marsgram/releases/latest">
+					<span lang="en">Download for Windows</span>
+					<span lang="ru">Скачать для Windows</span>
+				</a>
+				<a class="button" href="https://github.com/marsen5689/marsgram">
+					<span lang="en">Source code</span>
+					<span lang="ru">Исходный код</span>
+				</a>
+			</div>
+			<p class="note">
+				<span lang="en">Free and open source. Windows 10 and 11, 64-bit.</span>
+				<span lang="ru">Бесплатно, с открытым исходным кодом. Windows 10 и 11, 64-бит.</span>
+			</p>
+		</div>
+
+		<section id="features">
+			<h2>
+				<span lang="en">What Marsgram adds</span>
+				<span lang="ru">Что добавляет Marsgram</span>
+			</h2>
+			<div class="grid">
+				<div class="card" data-video="split-view">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Split View</span><span lang="ru">Несколько чатов рядом</span></h3>
+					<p>
+						<span lang="en">Up to three chats side by side in one window. Each pane has its own message field, search and scroll position; the dividers can be dragged.</span>
+						<span lang="ru">До трёх чатов рядом в одном окне. У каждой панели своё поле ввода, поиск и прокрутка, границы можно перетаскивать.</span>
+					</p>
+				</div>
+				<div class="card" data-video="smart-tabs">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Smart chat tabs</span><span lang="ru">Автосортировка чатов</span></h3>
+					<p>
+						<span lang="en">An icon strip above the chat list sorts chats into categories automatically, without setting up folders by hand.</span>
+						<span lang="ru">Панель значков над списком чатов сама раскладывает чаты по категориям, без ручной настройки папок.</span>
+					</p>
+				</div>
+				<div class="card" data-video="recent-chats">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Recent chats bar</span><span lang="ru">Панель недавних чатов</span></h3>
+					<p>
+						<span lang="en">Your latest chats as a row of avatars with unread, mention and reaction badges. Pin chats and choose the avatar size.</span>
+						<span lang="ru">Последние чаты в виде ряда аватарок со значками непрочитанного, упоминаний и реакций. Чаты закрепляются, размер аватарок настраивается.</span>
+					</p>
+				</div>
+				<div class="card" data-video="hover-preview">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Chat preview on hover</span><span lang="ru">Мини-чат при наведении</span></h3>
+					<p>
+						<span lang="en">Point at an avatar in the chat list to peek into the chat without opening it.</span>
+						<span lang="ru">Наведите курсор на аватарку в списке, чтобы заглянуть в чат, не открывая его.</span>
+					</p>
+				</div>
+				<div class="card" data-video="last-seen">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Exact “last seen”</span><span lang="ru">Точное «был(а) в сети»</span></h3>
+					<p>
+						<span lang="en">The last seen time with seconds, for people who share it with you.</span>
+						<span lang="ru">Время последнего посещения с секундами — для тех, кто его не скрывает.</span>
+					</p>
+				</div>
+				<div class="card" data-video="forwarding">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Faster forwarding</span><span lang="ru">Быстрая пересылка</span></h3>
+					<p>
+						<span lang="en">Forward to one chat while keeping the text you were typing, or to several chats at once.</span>
+						<span lang="ru">В один чат — с сохранением набранного текста, или сразу в несколько чатов.</span>
+					</p>
+				</div>
+				<div class="card" data-video="notifications">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Notifications from chosen chats</span><span lang="ru">Уведомления от выбранных чатов</span></h3>
+					<p>
+						<span lang="en">Keep desktop notifications off and still be notified by the chats that matter, with their own sound.</span>
+						<span lang="ru">Общие уведомления можно выключить и получать их только от важных чатов, со своим звуком.</span>
+					</p>
+				</div>
+				<div class="card" data-video="ai-translate">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">AI translation</span><span lang="ru">Перевод с ИИ</span></h3>
+					<p>
+						<span lang="en">A menu command and a button next to channel posts that translate a message with the AI service provided by Telegram.</span>
+						<span lang="ru">Пункт меню и кнопка рядом с постами каналов: перевод сообщения через ИИ-сервис самого Telegram.</span>
+					</p>
+				</div>
+				<div class="card" data-video="details">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">More details at a glance</span><span lang="ru">Больше сведений на виду</span></h3>
+					<p>
+						<span lang="en">Forward counters on channel posts, the numeric ID in profiles and the price of collectible numbers.</span>
+						<span lang="ru">Число пересылок у постов, числовой ID в профиле и цена коллекционных номеров.</span>
+					</p>
+				</div>
+				<div class="card" data-video="conveniences">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Small conveniences</span><span lang="ru">Удобные мелочи</span></h3>
+					<p>
+						<span lang="en">“Jump to beginning” in any chat, your avatar above the folder list, and bot links that keep their start parameter.</span>
+						<span lang="ru">«Перейти в начало» в любом чате, аватарка над списком папок и ссылки на ботов с сохранением стартового параметра.</span>
+					</p>
+				</div>
+				<div class="card" data-video="settings">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Everything has a switch</span><span lang="ru">Всё отключается</span></h3>
+					<p>
+						<span lang="en">Each feature can be turned on or off in Settings &gt; Marsgram.</span>
+						<span lang="ru">Каждая функция включается и выключается в «Настройки» &gt; «Marsgram».</span>
+					</p>
+				</div>
+				<div class="card" data-video="updates">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Updates</span><span lang="ru">Обновления</span></h3>
+					<p>
+						<span lang="en">The GitHub build checks GitHub Releases for new builds and verifies the download by its SHA-256 hash.</span>
+						<span lang="ru">Сборка с GitHub проверяет новые версии в GitHub Releases и сверяет загрузку по хешу SHA-256.</span>
+					</p>
+				</div>
+			</div>
+		</section>
+
+		<section id="privacy">
+			<h2>
+				<span lang="en">Privacy</span>
+				<span lang="ru">Конфиденциальность</span>
+			</h2>
+			<ul class="plain">
+				<li>
+					<span lang="en"><b>No developer servers.</b> Messages and data go directly between your device and Telegram.</span>
+					<span lang="ru"><b>Нет серверов разработчика.</b> Сообщения и данные передаются напрямую между вашим устройством и Telegram.</span>
+				</li>
+				<li>
+					<span lang="en"><b>No analytics, ads or telemetry</b> from the developer. Crash reporting is disabled.</span>
+					<span lang="ru"><b>Нет аналитики, рекламы и телеметрии</b> от разработчика. Отчёты о сбоях отключены.</span>
+				</li>
+				<li>
+					<span lang="en"><b>Open source.</b> The code is public under GPL v3.</span>
+					<span lang="ru"><b>Открытый код.</b> Исходники опубликованы под лицензией GPL v3.</span>
+				</li>
+			</ul>
+			<p>
+				<a href="privacy/">
+					<span lang="en">Read the privacy policy</span>
+					<span lang="ru">Политика конфиденциальности</span>
+				</a>
+			</p>
+		</section>
+	</main>
+
+	<footer>
+		<p>
+			<span lang="en">Marsgram is an unofficial client that uses the Telegram API. It is based on the open source code of Telegram Desktop and is not affiliated with, endorsed by or sponsored by Telegram FZ-LLC. Telegram is a trademark of Telegram FZ-LLC.</span>
+			<span lang="ru">Marsgram — неофициальный клиент, использующий Telegram API. Он основан на открытом исходном коде Telegram Desktop, не связан с Telegram FZ-LLC, не одобрен и не спонсируется этой компанией. Telegram — товарный знак Telegram FZ-LLC.</span>
+		</p>
+		<p>
+			<a href="privacy/"><span lang="en">Privacy policy</span><span lang="ru">Политика конфиденциальности</span></a>
+			&nbsp;·&nbsp;
+			<a href="https://github.com/marsen5689/marsgram">GitHub</a>
+			&nbsp;·&nbsp;
+			<a href="https://github.com/marsen5689/marsgram/issues"><span lang="en">Support</span><span lang="ru">Поддержка</span></a>
+			&nbsp;·&nbsp;
+			<a href="mailto:marsendeveloper@gmail.com">marsendeveloper@gmail.com</a>
+		</p>
+	</footer>
+</div>
+
+<script>
+(function () {
+	var root = document.documentElement;
+	var buttons = document.querySelectorAll('[data-set-lang]');
+	var grid = document.querySelector('.grid');
+	var cards = document.querySelectorAll('[data-video]');
+	var current = 'en';
+
+	// Videos are optional: media/<id>.<lang>.mp4. A missing file falls
+	// back to the other language, then the player stays hidden.
+	function source(card, lang) {
+		return 'media/' + card.getAttribute('data-video') + '.' + lang + '.mp4';
+	}
+	function load(card, lang, fallback) {
+		var video = card.querySelector('video');
+		video.onerror = function () {
+			if (fallback) {
+				load(card, fallback, null);
+			} else {
+				video.onerror = null;
+				video.removeAttribute('src');
+				video.hidden = true;
+				if (!grid.querySelector('video:not([hidden])')) {
+					grid.classList.remove('has-video');
+				}
+			}
+		};
+		video.onloadeddata = function () {
+			video.hidden = false;
+			grid.classList.add('has-video');
+			if (card.visible) {
+				video.play().catch(function () {});
+			}
+		};
+		video.src = source(card, lang);
+		video.load();
+	}
+	function loadVideo(card) {
+		card.loaded = current;
+		load(card, current, (current === 'en') ? 'ru' : 'en');
+	}
+	var observer = ('IntersectionObserver' in window)
+		? new IntersectionObserver(function (entries) {
+			entries.forEach(function (entry) {
+				var card = entry.target;
+				var video = card.querySelector('video');
+				card.visible = entry.isIntersecting;
+				if (!card.visible) {
+					video.pause();
+				} else if (card.loaded !== current) {
+					loadVideo(card);
+				} else if (!video.hidden) {
+					video.play().catch(function () {});
+				}
+			});
+		}, { rootMargin: '200px' })
+		: null;
+	cards.forEach(function (card) {
+		card.querySelector('video').addEventListener('click', function () {
+			if (document.fullscreenElement) {
+				document.exitFullscreen();
+			} else if (this.requestFullscreen) {
+				this.requestFullscreen();
+			}
+		});
+		if (observer) {
+			observer.observe(card);
+		} else {
+			card.visible = true;
+		}
+	});
+
+	function apply(lang) {
+		current = lang;
+		root.setAttribute('data-lang', lang);
+		root.setAttribute('lang', lang);
+		cards.forEach(function (card) {
+			if (card.visible && card.loaded !== lang) {
+				loadVideo(card);
+			}
+		});
+		buttons.forEach(function (button) {
+			button.setAttribute(
+				'aria-pressed',
+				String(button.getAttribute('data-set-lang') === lang));
+		});
+	}
+	var saved = null;
+	try { saved = localStorage.getItem('lang'); } catch (e) {}
+	var fromUrl = /[?&]lang=(en|ru)\b/.exec(location.search);
+	var initial = fromUrl
+		? fromUrl[1]
+		: (saved === 'en' || saved === 'ru')
+		? saved
+		: /^ru\b/i.test(navigator.language || '') ? 'ru' : 'en';
+	apply(initial);
+	buttons.forEach(function (button) {
+		button.addEventListener('click', function () {
+			var lang = button.getAttribute('data-set-lang');
+			apply(lang);
+			try { localStorage.setItem('lang', lang); } catch (e) {}
+		});
+	});
+})();
+</script>
+</body>
+</html>

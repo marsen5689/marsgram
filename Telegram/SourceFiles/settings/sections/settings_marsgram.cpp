@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_marsgram.h"
 
+#include "base/platform/base_platform_info.h"
 #include "boxes/filters/smart_tabs_box.h"
 #include "boxes/reactions_settings_box.h"
 #include "menu/menu_marsgram.h"
@@ -1162,15 +1163,20 @@ void BuildSearchableSettings(SectionBuilder &builder) {
 		void (*build)(SectionBuilder &);
 		const tr::phrase<> *description;
 	};
-	const auto groups = std::array{
+	auto groups = std::vector<Group>{
 		Group{ BuildGhostReadSection, &tr::lng_settings_ghost_read_about },
 		Group{ BuildNotificationsSection, &tr::lng_marsgram_notify_about },
 		Group{ BuildChatsListSection, &tr::lng_marsgram_chats_about },
 		Group{ BuildLayoutSection, &tr::lng_marsgram_layout_about },
 		Group{ BuildMessagesSection, &tr::lng_marsgram_messages_about },
 		Group{ BuildBackupSection, &tr::lng_marsgram_backup_about },
-		Group{ BuildUpdatesSection, &tr::lng_marsgram_updates_about_local },
 	};
+	if (!Platform::IsWindowsStoreBuild()) {
+		groups.push_back({
+			BuildUpdatesSection,
+			&tr::lng_marsgram_updates_about_local,
+		});
+	}
 	const auto container = builder.container();
 	if (!container) {
 		for (const auto &group : groups) {

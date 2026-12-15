@@ -1,5 +1,6 @@
 #include "settings/sections/settings_marsgram_layout.h"
 
+#include "base/platform/base_platform_info.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/layers/generic_box.h"
@@ -118,6 +119,13 @@ void MarsgramLayoutBox(
 	Expects(defaults.keys.size() == int(items.size()));
 	const auto order = box->lifetime().make_state<Data::MarsgramOrder>(
 		Data::MarsgramOrderFor(session, layout));
+	const auto updateIndex = (Platform::IsWindowsStoreBuild()
+		&& layout == Layout::MainMenu)
+		? order->keys.indexOf(u"update"_q)
+		: -1;
+	if (updateIndex >= 0) {
+		order->keys.removeAt(updateIndex);
+	}
 	const auto container = box->verticalLayout();
 	container->add(object_ptr<Ui::FlatLabel>(
 		container,
@@ -197,7 +205,11 @@ void MarsgramLayoutBox(
 	}, rows->lifetime());
 	reorder->start();
 	box->addButton(tr::lng_settings_save(), [=] {
-		Data::SetMarsgramOrder(session, layout, *order);
+		auto saved = *order;
+		if (updateIndex >= 0) {
+			saved.keys.insert(updateIndex, u"update"_q);
+		}
+		Data::SetMarsgramOrder(session, layout, saved);
 		box->closeBox();
 	});
 	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });

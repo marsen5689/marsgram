@@ -40,6 +40,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QFileSystemWatcher>
+#include <QtCore/QUrl>
+#include <QtGui/QDesktopServices>
 
 #include <ksandbox.h>
 
@@ -2346,21 +2348,27 @@ ReadyUpdateInstall prepareReadyUpdate() {
 
 void UpdateApplication() {
 	if (UpdaterDisabled()) {
-		const auto url = [&] {
 #ifdef OS_WIN_STORE
-			return "https://www.microsoft.com/en-us/store/p/telegram-desktop/9nztwsqntd0s";
-#elif defined OS_MAC_STORE // OS_WIN_STORE
+		const auto store = QUrl(u"ms-windows-store://pdp/?productid=9P99KP9WXHBG"_q);
+		if (!QDesktopServices::openUrl(store)) {
+			QDesktopServices::openUrl(QUrl(
+				u"https://apps.microsoft.com/detail/9P99KP9WXHBG"_q));
+		}
+#else // OS_WIN_STORE
+		const auto url = [&] {
+#ifdef OS_MAC_STORE
 			return "https://itunes.apple.com/ae/app/telegram-desktop/id946399090";
-#else // OS_WIN_STORE || OS_MAC_STORE
+#else // OS_MAC_STORE
 			if (KSandbox::isFlatpak()) {
 				return "https://flathub.org/apps/details/org.telegram.desktop";
 			} else if (KSandbox::isSnap()) {
 				return "https://snapcraft.io/telegram-desktop";
 			}
 			return "https://desktop.telegram.org";
-#endif // OS_WIN_STORE || OS_MAC_STORE
+#endif // OS_MAC_STORE
 		}();
 		UrlClickHandler::Open(url);
+#endif // OS_WIN_STORE
 	} else {
 		cSetAutoUpdate(true);
 		const auto window = Core::IsAppLaunched()

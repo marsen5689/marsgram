@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_news_feed.h"
 #include "apiwrap.h"
 #include "base/event_filter.h"
+#include "base/platform/base_platform_info.h"
 #include "base/qt_signal_producer.h"
 #include "boxes/about_box.h"
 #include "boxes/contacts_box.h"
@@ -127,6 +128,9 @@ constexpr auto kPlayStatusLimit = 2;
 }
 
 void SetupMarsgramUpdateButton(not_null<Ui::VerticalLayout*> menu) {
+	if (Platform::IsWindowsStoreBuild()) {
+		return;
+	}
 	using State = Core::MarsgramUpdateState;
 	using Type = State::Type;
 

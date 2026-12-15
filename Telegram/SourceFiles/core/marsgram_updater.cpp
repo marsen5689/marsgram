@@ -153,7 +153,6 @@ rpl::producer<State> Updater::value() const {
 
 bool Updater::canInstall() const {
 	return Platform::IsWindows()
-		&& !Platform::IsWindowsStoreBuild()
 		&& (MarsgramCurrentBuild() > 0)
 		&& !cExeName().isEmpty();
 }
@@ -338,12 +337,15 @@ void Updater::failDownload() {
 	_state = State{ .type = State::Type::Failed };
 }
 
-[[nodiscard]] Updater &Instance() {
+[[nodiscard]] Updater *Instance() {
+	if (Platform::IsWindowsStoreBuild()) {
+		return nullptr;
+	}
 	static auto result = QPointer<Updater>();
 	if (!result) {
 		result = new Updater(&App());
 	}
-	return *result;
+	return result.data();
 }
 
 } // namespace
@@ -353,23 +355,34 @@ int MarsgramCurrentBuild() {
 }
 
 rpl::producer<MarsgramUpdateState> MarsgramUpdateStateValue() {
-	return Instance().value();
+	if (const auto updater = Instance()) {
+		return updater->value();
+	}
+	return rpl::single(MarsgramUpdateState());
 }
 
 void MarsgramUpdaterStart() {
-	Instance().start();
+	if (const auto updater = Instance()) {
+		updater->start();
+	}
 }
 
 void MarsgramUpdaterEnabledChanged() {
-	Instance().enabledChanged();
+	if (const auto updater = Instance()) {
+		updater->enabledChanged();
+	}
 }
 
 void MarsgramUpdaterCheck() {
-	Instance().check(true);
+	if (const auto updater = Instance()) {
+		updater->check(true);
+	}
 }
 
 void MarsgramUpdaterInstall() {
-	Instance().install();
+	if (const auto updater = Instance()) {
+		updater->install();
+	}
 }
 
 } // namespace Core

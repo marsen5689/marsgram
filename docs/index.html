@@ -97,10 +97,11 @@ section { padding: 48px 0; border-top: 1px solid var(--line); }
 h2 { margin: 0 0 28px; font-size: 24px; letter-spacing: -0.01em; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
 .grid.has-video { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.also { margin: 40px 0 12px; font-size: 18px; }
 .card video {
 	display: block;
 	width: 100%;
-	aspect-ratio: 16 / 10;
+	aspect-ratio: 16 / 9;
 	object-fit: cover;
 	margin-bottom: 16px;
 	border-radius: 8px;
@@ -112,6 +113,9 @@ h2 { margin: 0 0 28px; font-size: 24px; letter-spacing: -0.01em; }
 .card { background: var(--card); border-radius: 14px; padding: 20px; }
 .card h3 { margin: 0 0 6px; font-size: 16px; }
 .card p { margin: 0; color: var(--muted); font-size: 14px; }
+a.card { display: block; color: var(--fg); border: 1px solid transparent; }
+a.card:hover { text-decoration: none; border-color: var(--line); }
+.card .host { display: block; margin-top: 2px; color: var(--accent); font-size: 13px; font-weight: 400; }
 .plain { margin: 0; padding: 0; list-style: none; color: var(--muted); }
 .plain li { padding: 6px 0; }
 .plain b { color: var(--fg); font-weight: 600; }
@@ -144,6 +148,7 @@ footer p { margin: 0 0 8px; }
 		<nav>
 			<a href="#features"><span lang="en">Features</span><span lang="ru">Возможности</span></a>
 			<a href="#privacy"><span lang="en">Privacy</span><span lang="ru">Конфиденциальность</span></a>
+			<a href="https://t.me/marsgram_client">Telegram</a>
 			<a href="https://github.com/marsen5689/marsgram">GitHub</a>
 			<span class="lang">
 				<button type="button" data-set-lang="en" aria-pressed="true">EN</button>
@@ -169,6 +174,10 @@ footer p { margin: 0 0 8px; }
 					<span lang="en">Source code</span>
 					<span lang="ru">Исходный код</span>
 				</a>
+				<a class="button" href="https://t.me/marsgram_client">
+					<span lang="en">Telegram channel</span>
+					<span lang="ru">Канал в Telegram</span>
+				</a>
 			</div>
 			<p class="note">
 				<span lang="en">Free and open source. Windows 10 and 11, 64-bit.</span>
@@ -181,7 +190,7 @@ footer p { margin: 0 0 8px; }
 				<span lang="en">What Marsgram adds</span>
 				<span lang="ru">Что добавляет Marsgram</span>
 			</h2>
-			<div class="grid">
+			<div class="grid has-video">
 				<div class="card" data-video="split-view">
 					<video muted loop playsinline preload="none" hidden></video>
 					<h3><span lang="en">Split View</span><span lang="ru">Несколько чатов рядом</span></h3>
@@ -198,12 +207,28 @@ footer p { margin: 0 0 8px; }
 						<span lang="ru">Панель значков над списком чатов сама раскладывает чаты по категориям, без ручной настройки папок.</span>
 					</p>
 				</div>
+				<div class="card" data-video="tab-sort">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Sorting in tabs</span><span lang="ru">Сортировка во вкладках</span></h3>
+					<p>
+						<span lang="en">Each tab sorts chats its own way: by the latest message, by the number of unread messages, by name or with unread chats first.</span>
+						<span lang="ru">Каждая вкладка сортирует чаты по-своему: по последнему сообщению, по числу непрочитанных, по имени или сначала непрочитанные.</span>
+					</p>
+				</div>
 				<div class="card" data-video="recent-chats">
 					<video muted loop playsinline preload="none" hidden></video>
 					<h3><span lang="en">Recent chats bar</span><span lang="ru">Панель недавних чатов</span></h3>
 					<p>
 						<span lang="en">Your latest chats as a row of avatars with unread, mention and reaction badges. Pin chats and choose the avatar size.</span>
 						<span lang="ru">Последние чаты в виде ряда аватарок со значками непрочитанного, упоминаний и реакций. Чаты закрепляются, размер аватарок настраивается.</span>
+					</p>
+				</div>
+				<div class="card" data-video="favorites">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Favorite chats bar</span><span lang="ru">Панель избранных чатов</span></h3>
+					<p>
+						<span lang="en">A slide-out bar with your favorite chats at the edge of the window. Reorder the chats, drag the bar to any edge, Shift + click opens a chat side by side.</span>
+						<span lang="ru">Выдвижная панель избранных чатов у края окна. Чаты можно менять местами, панель — перетащить к любому краю, Shift + клик открывает чат рядом.</span>
 					</p>
 				</div>
 				<div class="card" data-video="hover-preview">
@@ -214,20 +239,44 @@ footer p { margin: 0 0 8px; }
 						<span lang="ru">Наведите курсор на аватарку в списке, чтобы заглянуть в чат, не открывая его.</span>
 					</p>
 				</div>
-				<div class="card" data-video="last-seen">
+				<div class="card" data-video="chat-labels">
 					<video muted loop playsinline preload="none" hidden></video>
-					<h3><span lang="en">Exact “last seen”</span><span lang="ru">Точное «был(а) в сети»</span></h3>
+					<h3><span lang="en">Colored chat labels</span><span lang="ru">Цветные метки чатов</span></h3>
 					<p>
-						<span lang="en">The last seen time with seconds, for people who share it with you.</span>
-						<span lang="ru">Время последнего посещения с секундами — для тех, кто его не скрывает.</span>
+						<span lang="en">Create labels in any color and mark chats with them: one chat can have several labels, and one label can mark many chats.</span>
+						<span lang="ru">Создавайте метки любого цвета и отмечайте ими чаты: у чата может быть несколько меток, а одна метка — у многих чатов.</span>
 					</p>
 				</div>
-				<div class="card" data-video="forwarding">
+				<div class="card" data-video="foreign-chat">
 					<video muted loop playsinline preload="none" hidden></video>
-					<h3><span lang="en">Faster forwarding</span><span lang="ru">Быстрая пересылка</span></h3>
+					<h3><span lang="en">Chats from another account</span><span lang="ru">Чат другого аккаунта в списке</span></h3>
 					<p>
-						<span lang="en">Forward to one chat while keeping the text you were typing, or to several chats at once.</span>
-						<span lang="ru">В один чат — с сохранением набранного текста, или сразу в несколько чатов.</span>
+						<span lang="en">Add a chat of your other account to the current chat list and reply from that account without switching.</span>
+						<span lang="ru">Добавьте чат другого вашего аккаунта в текущий список и отвечайте от того аккаунта без переключения.</span>
+					</p>
+				</div>
+				<div class="card" data-video="multipanel">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Multi-Panel</span><span lang="ru">Мультипанель</span></h3>
+					<p>
+						<span lang="en">A strip under the chat header opens photos, files, links and, in groups, admin tools in one click. Choose its buttons for each type of chat.</span>
+						<span lang="ru">Полоса под шапкой чата открывает фото, файлы, ссылки, а в группах — инструменты админа в один клик. Кнопки настраиваются для каждого типа чатов.</span>
+					</p>
+				</div>
+				<div class="card" data-video="send-preview">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Preview before sending</span><span lang="ru">Предпросмотр перед отправкой</span></h3>
+					<p>
+						<span lang="en">A click on a sticker or GIF shows it first: send it now, silently or later, or click outside to cancel.</span>
+						<span lang="ru">Клик по стикеру или GIF сначала показывает его: отправьте сразу, без звука или позже, или кликните мимо для отмены.</span>
+					</p>
+				</div>
+				<div class="card" data-video="sticker-download">
+					<video muted loop playsinline preload="none" hidden></video>
+					<h3><span lang="en">Download stickers and emoji</span><span lang="ru">Скачивание стикеров и эмодзи</span></h3>
+					<p>
+						<span lang="en">Save stickers and premium emoji as TGS, JSON or PNG, and video stickers as WEBM, PNG or MP4.</span>
+						<span lang="ru">Сохраняйте стикеры и премиум-эмодзи в TGS, JSON или PNG, а видеостикеры — в WEBM, PNG или MP4.</span>
 					</p>
 				</div>
 				<div class="card" data-video="notifications">
@@ -238,20 +287,12 @@ footer p { margin: 0 0 8px; }
 						<span lang="ru">Общие уведомления можно выключить и получать их только от важных чатов, со своим звуком.</span>
 					</p>
 				</div>
-				<div class="card" data-video="ai-translate">
-					<video muted loop playsinline preload="none" hidden></video>
-					<h3><span lang="en">AI translation</span><span lang="ru">Перевод с ИИ</span></h3>
-					<p>
-						<span lang="en">A menu command and a button next to channel posts that translate a message with the AI service provided by Telegram.</span>
-						<span lang="ru">Пункт меню и кнопка рядом с постами каналов: перевод сообщения через ИИ-сервис самого Telegram.</span>
-					</p>
-				</div>
 				<div class="card" data-video="details">
 					<video muted loop playsinline preload="none" hidden></video>
 					<h3><span lang="en">More details at a glance</span><span lang="ru">Больше сведений на виду</span></h3>
 					<p>
-						<span lang="en">Forward counters on channel posts, the numeric ID in profiles and the price of collectible numbers.</span>
-						<span lang="ru">Число пересылок у постов, числовой ID в профиле и цена коллекционных номеров.</span>
+						<span lang="en">The price of collectible numbers and NFT usernames in TON, estimated spending in $ in Rating, forward counters on channel posts and the numeric ID in profiles.</span>
+						<span lang="ru">Цена коллекционных номеров и NFT-юзернеймов в TON, оценка трат в $ в «Рейтинге», число пересылок у постов и числовой ID в профиле.</span>
 					</p>
 				</div>
 				<div class="card" data-video="conveniences">
@@ -262,22 +303,39 @@ footer p { margin: 0 0 8px; }
 						<span lang="ru">«Перейти в начало» в любом чате, аватарка над списком папок и ссылки на ботов с сохранением стартового параметра.</span>
 					</p>
 				</div>
-				<div class="card" data-video="settings">
-					<video muted loop playsinline preload="none" hidden></video>
-					<h3><span lang="en">Everything has a switch</span><span lang="ru">Всё отключается</span></h3>
+			</div>
+			<h3 class="also">
+				<span lang="en">Also</span>
+				<span lang="ru">А также</span>
+			</h3>
+			<ul class="plain">
+				<li>
+					<span lang="en"><b>Everything has a switch.</b> Each feature can be turned on or off in Settings &gt; Marsgram.</span>
+					<span lang="ru"><b>Всё отключается.</b> Каждая функция включается и выключается в «Настройки» &gt; «Marsgram».</span>
+				</li>
+			</ul>
+		</section>
+
+		<section id="follow">
+			<h2>
+				<span lang="en">Follow the project</span>
+				<span lang="ru">Следите за проектом</span>
+			</h2>
+			<div class="grid">
+				<a class="card link" href="https://t.me/marsgram_client">
+					<h3><span lang="en">Marsgram channel</span><span lang="ru">Канал Marsgram</span> <span class="host">t.me/marsgram_client</span></h3>
 					<p>
-						<span lang="en">Each feature can be turned on or off in Settings &gt; Marsgram.</span>
-						<span lang="ru">Каждая функция включается и выключается в «Настройки» &gt; «Marsgram».</span>
+						<span lang="en">News, new builds and features of the client in Telegram.</span>
+						<span lang="ru">Новости, новые сборки и функции клиента в Telegram.</span>
 					</p>
-				</div>
-				<div class="card" data-video="updates">
-					<video muted loop playsinline preload="none" hidden></video>
-					<h3><span lang="en">Updates</span><span lang="ru">Обновления</span></h3>
+				</a>
+				<a class="card link" href="https://t.me/odny_sekyndy">
+					<h3><span lang="en">Developer's blog</span><span lang="ru">Блог разработчика</span> <span class="host">t.me/odny_sekyndy</span></h3>
 					<p>
-						<span lang="en">The GitHub build checks GitHub Releases for new builds and verifies the download by its SHA-256 hash.</span>
-						<span lang="ru">Сборка с GitHub проверяет новые версии в GitHub Releases и сверяет загрузку по хешу SHA-256.</span>
+						<span lang="en">The Telegram blog of the Marsgram developer.</span>
+						<span lang="ru">Telegram-блог разработчика Marsgram.</span>
 					</p>
-				</div>
+				</a>
 			</div>
 		</section>
 
@@ -319,6 +377,10 @@ footer p { margin: 0 0 8px; }
 			&nbsp;·&nbsp;
 			<a href="https://github.com/marsen5689/marsgram">GitHub</a>
 			&nbsp;·&nbsp;
+			<a href="https://t.me/marsgram_client"><span lang="en">Telegram channel</span><span lang="ru">Канал в Telegram</span></a>
+			&nbsp;·&nbsp;
+			<a href="https://t.me/odny_sekyndy"><span lang="en">Developer's blog</span><span lang="ru">Блог разработчика</span></a>
+			&nbsp;·&nbsp;
 			<a href="https://github.com/marsen5689/marsgram/issues"><span lang="en">Support</span><span lang="ru">Поддержка</span></a>
 			&nbsp;·&nbsp;
 			<a href="mailto:marsendeveloper@gmail.com">marsendeveloper@gmail.com</a>
@@ -330,7 +392,6 @@ footer p { margin: 0 0 8px; }
 (function () {
 	var root = document.documentElement;
 	var buttons = document.querySelectorAll('[data-set-lang]');
-	var grid = document.querySelector('.grid');
 	var cards = document.querySelectorAll('[data-video]');
 	var current = 'en';
 
@@ -348,14 +409,10 @@ footer p { margin: 0 0 8px; }
 				video.onerror = null;
 				video.removeAttribute('src');
 				video.hidden = true;
-				if (!grid.querySelector('video:not([hidden])')) {
-					grid.classList.remove('has-video');
-				}
 			}
 		};
 		video.onloadeddata = function () {
 			video.hidden = false;
-			grid.classList.add('has-video');
 			if (card.visible) {
 				video.play().catch(function () {});
 			}

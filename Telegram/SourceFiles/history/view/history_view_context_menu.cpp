@@ -1844,6 +1844,19 @@ void FillContextMenuItems(
 		}
 	}
 	AddTodoListAction(result, request, list);
+	if (item && !hasSelection && !IsAnchoredEphemeral(item)) {
+		::Menu::AddLocalBookmark(result, item);
+	}
+	if (item && request.overSelection && request.selectedItems.empty()
+		&& !list->hasCopyRestrictionForSelected()) {
+		const auto query = list->getSelectedText().rich.text.trimmed();
+		if (!query.isEmpty()) {
+			const auto history = item->history();
+			result->addAction(tr::lng_marsgram_search_fragment(tr::now), [=] {
+				list->controller()->searchMessages(query, history);
+			}, &st::menuIconSearch);
+		}
+	}
 
 	if ((request.overSelection || (item && list->hasWidgetSelection(item)))
 		&& !list->hasCopyRestrictionForSelected()

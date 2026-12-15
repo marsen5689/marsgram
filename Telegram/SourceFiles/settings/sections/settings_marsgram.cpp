@@ -8,8 +8,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_marsgram.h"
 
 #include "boxes/filters/smart_tabs_box.h"
+#include "boxes/reactions_settings_box.h"
+#include "menu/menu_marsgram.h"
 #include "boxes/peer_list_box.h"
 #include "boxes/peer_list_controllers.h"
+#include "chat_helpers/message_field.h"
 #include "core/application.h"
 #include "core/file_utilities.h"
 #include "core/marsgram_settings.h"
@@ -33,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/layers/generic_box.h"
+#include "ui/chat/chat_style_radius.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/fields/input_field.h"
@@ -42,6 +46,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+#include <QtGui/QKeySequence>
 
 #include <QtCore/QFile>
 #include <QtCore/QSaveFile>
@@ -540,6 +545,81 @@ void BuildChatsListSection(SectionBuilder &builder) {
 		.keywords = { u"chats"_q, u"list"_q },
 	});
 
+	builder.addButton({
+		.id = u"marsgram/bookmarks"_q,
+		.title = tr::lng_marsgram_bookmarks(),
+		.icon = { &st::menuIconFave },
+		.onClick = [=] { ::Menu::ShowLocalBookmarks(controller); },
+		.keywords = { u"bookmarks"_q },
+	});
+	builder.addButton({
+		.id = u"marsgram/reactions"_q,
+		.title = tr::lng_marsgram_quick_reactions(),
+		.icon = { &st::menuIconReactions },
+		.onClick = [=] { controller->show(Box(ReactionsSettingsBox, controller)); },
+		.keywords = { u"reactions"_q },
+	});
+	builder.addButton({
+		.id = u"marsgram/layout_shortcut"_q,
+		.title = tr::lng_marsgram_layout_shortcut(),
+		.icon = { &st::menuIconTranslate },
+		.onClick = [=] {
+			controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+				box->setTitle(tr::lng_marsgram_layout_shortcut());
+				const auto parent = box->verticalLayout();
+				parent->add(object_ptr<Ui::FlatLabel>(
+					parent, tr::lng_marsgram_layout_correct_hint(), st::boxLabel), st::boxRowPadding);
+				const auto current = Data::LayoutShortcut(session);
+				for (auto i = 0; i < Data::kLayoutShortcutCount; ++i) {
+					const auto key = i
+						? QKeySequence(MessageLayoutShortcut(i)).toString(QKeySequence::NativeText)
+						: tr::lng_marsgram_layout_menu_only(tr::now);
+					const auto title = ((i == current) ? u"\u2713 "_q : QString()) + key;
+					parent->add(object_ptr<Ui::SettingsButton>(
+						parent, rpl::single(title), st::settingsButtonNoIcon)
+					)->setClickedCallback([=] {
+						Data::SetLayoutShortcut(session, i);
+						box->closeBox();
+					});
+				}
+				box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+			}));
+		},
+		.keywords = { u"keyboard"_q, u"layout"_q, u"RU"_q, u"EN"_q },
+	});
+#ifdef Q_OS_WIN
+	AddFeatureToggle(builder, {
+		.feature = Feature::FollowKeyboardLayout,
+		.id = u"marsgram/follow_keyboard_layout"_q,
+		.title = tr::lng_marsgram_layout_follow(),
+		.icon = &st::menuIconEdit,
+	});
+#endif
+	builder.addButton({
+		.id = u"marsgram/roundness"_q,
+		.title = tr::lng_marsgram_roundness(),
+		.icon = { &st::menuIconChatBubble },
+		.onClick = [=] {
+			controller->show(Box([](not_null<Ui::GenericBox*> box) {
+				box->setTitle(tr::lng_marsgram_roundness());
+				const auto parent = box->verticalLayout();
+				parent->add(object_ptr<Ui::FlatLabel>(
+					parent, tr::lng_marsgram_roundness_hint(), st::boxLabel), st::boxRowPadding);
+				for (const auto value : { 0, 25, 50, 75, 100 }) {
+					const auto title = ((Ui::BubbleRoundness() == value) ? u"\u2713 "_q : QString())
+						+ QString::number(value) + '%';
+					parent->add(object_ptr<Ui::SettingsButton>(
+						parent, rpl::single(title), st::settingsButtonNoIcon)
+					)->setClickedCallback([=] {
+						Ui::SetBubbleRoundness(value);
+						box->closeBox();
+					});
+				}
+				box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+			}));
+		},
+		.keywords = { u"radius"_q, u"bubble"_q },
+	});
 	const auto smartTabs = builder.addButton({
 		.id = u"marsgram/smart_tabs"_q,
 		.title = tr::lng_smart_tabs_title(),
@@ -570,6 +650,18 @@ void BuildChatsListSection(SectionBuilder &builder) {
 		.title = tr::lng_marsgram_favorites(),
 		.icon = &st::menuIconFave,
 		.keywords = { u"favorites"_q },
+	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::ForeignFavorites,
+		.id = u"marsgram/foreign_favorites"_q,
+		.title = tr::lng_marsgram_foreign_favorites(),
+		.icon = &st::menuIconAddAccount,
+	});
+	AddFeatureToggle(builder, {
+		.feature = Feature::MemberTabs,
+		.id = u"marsgram/member_tabs"_q,
+		.title = tr::lng_marsgram_member_tabs(),
+		.icon = &st::menuIconGroups,
 	});
 	builder.addButton({
 		.id = u"marsgram/labels"_q,

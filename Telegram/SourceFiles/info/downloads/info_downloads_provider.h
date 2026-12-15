@@ -26,6 +26,8 @@ class Provider final
 	, public base::has_weak_ptr {
 public:
 	explicit Provider(not_null<AbstractController*> controller);
+	enum class Filter { All, Active, Finished, Photos, Videos, Audio, Other };
+	void setFilter(Filter filter);
 
 	Media::Type type() override;
 	bool hasSelectRestriction() override;
@@ -102,6 +104,7 @@ private:
 		not_null<const Media::BaseLayout*> previous) override;
 
 	[[nodiscard]] bool searchMode() const;
+	void refilter();
 	void fillSearchIndex(Element &element);
 	[[nodiscard]] bool computeIsFound(const Element &element) const;
 
@@ -141,6 +144,7 @@ private:
 	rpl::event_stream<> _refreshed;
 
 	QString _query;
+	Filter _filter = Filter::All;
 	QStringList _queryWords;
 	int _foundCount = 0;
 

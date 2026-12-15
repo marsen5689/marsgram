@@ -8,6 +8,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/ui/dialogs_recent_chats_bar.h"
 
 #include "data/components/recent_peers.h"
+#include "core/application.h"
+#include "data/data_user.h"
+#include "history/view/history_view_foreign_chat.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
 #include "data/data_changes.h"
 #include "data/data_marsgram.h"
 #include "data/data_peer.h"
@@ -271,6 +276,13 @@ RecentChatsBar::RecentChatsBar(
 	Data::FavoriteChatsChanged(_session) | rpl::on_next([=] {
 		itemsChanged();
 	}, lifetime());
+	if (_favorites) {
+		Data::MarsgramFeatureValue(_session, Feature::ForeignFavorites
+		) | rpl::on_next([=] { watchFavorites(); }, lifetime());
+		Core::App().domain().accountsChanges() | rpl::on_next([=] {
+			watchFavorites();
+		}, lifetime());
+	}
 	Data::RecentLimitValue(_session) | rpl::on_next([=] {
 		itemsChanged();
 	}, lifetime());
@@ -356,15 +368,54 @@ void RecentChatsBar::refreshEmpty() {
 	_empty = !_enabled || _visible.empty();
 }
 
+void RecentChatsBar::watchFavorites() {
+	_accountsLifetime.destroy();
+	if (Data::MarsgramFeatureEnabled(_session, Data::MarsgramFeature::ForeignFavorites)) {
+		for (const auto &[index, account] : Core::App().domain().accounts()) {
+			if (account.get() != &_session->account()) {
+				account->sessionChanges() | rpl::on_next([=] {
+					_menu = nullptr;
+					itemsChanged();
+				}, _accountsLifetime);
+			}
+		}
+	}
+	itemsChanged();
+}
+
 void RecentChatsBar::rebuildVisible() {
 	const auto favorites = Data::FavoriteChats(_session);
 	if (_favorites) {
+		_sourcesLifetime.destroy();
 		_items.clear();
 		for (const auto id : favorites) {
 			if (ValidPeerId(id)) {
 				const auto peer = _session->data().peer(id);
 				peer->loadUserpic();
 				_items.push_back({ peer, {} });
+			}
+		}
+		if (Data::MarsgramFeatureEnabled(_session, Data::MarsgramFeature::ForeignFavorites)) {
+			for (const auto &[index, account] : Core::App().domain().accounts()) {
+				const auto source = account->maybeSession();
+				if (!source || source == _session) {
+					continue;
+				}
+				for (const auto id : Data::FavoriteChats(source)) {
+					if (ValidPeerId(id)) {
+						const auto peer = source->data().peer(id);
+						peer->loadUserpic();
+						_items.push_back({ peer, {} });
+					}
+				}
+				Data::FavoriteChatsChanged(source) | rpl::on_next([=] {
+					itemsChanged();
+				}, _sourcesLifetime);
+				source->downloaderTaskFinished() | rpl::on_next([=] {
+					update();
+				}, _sourcesLifetime);
+				source->changes().historyUpdates(Data::HistoryUpdate::Flag::UnreadView
+				) | rpl::on_next([=] { update(); }, _sourcesLifetime);
 			}
 		}
 	}
@@ -538,6 +589,7 @@ void RecentChatsBar::itemsChanged() {
 	Ui::Tooltip::Hide();
 	_scrollX = std::clamp(_scrollX, 0, maxScrollX());
 	refreshEmpty();
+	_itemsUpdates.fire({});
 	update();
 }
 
@@ -607,7 +659,7 @@ void RecentChatsBar::paintEvent(QPaintEvent *e) {
 			p.setRenderHint(QPainter::Antialiasing);
 			p.setPen(QPen(st::dialogsBg->c, st::lineWidth));
 			auto left = x;
-			for (const auto &label : Data::ChatLabels(_session)) {
+			for (const auto &label : Data::ChatLabels(&item.peer->session())) {
 				if (label.peers.contains(item.peer->id)) {
 					const auto d = _metrics.badgeIcon;
 					p.setBrush(label.color);
@@ -617,6 +669,11 @@ void RecentChatsBar::paintEvent(QPaintEvent *e) {
 				}
 			}
 			p.restore();
+			if (&item.peer->session() != _session) {
+				const auto d = _metrics.badge;
+				item.peer->session().user()->paintUserpicLeft(
+					p, item.accountView, rawX, y + size - d, width(), d);
+			}
 		}
 		if (_names) {
 			p.setFont(_metrics.font);
@@ -639,7 +696,10 @@ void RecentChatsBar::paintEvent(QPaintEvent *e) {
 
 QString RecentChatsBar::tooltipText() const {
 	if (_hoveredIndex >= 0 && _hoveredIndex < int(_items.size())) {
-		return _items[_hoveredIndex].peer->name();
+		const auto peer = _items[_hoveredIndex].peer;
+		return _favorites
+			? peer->name() + u" · "_q + peer->session().user()->name()
+			: peer->name();
 	}
 	return {};
 }
@@ -670,7 +730,8 @@ void RecentChatsBar::mouseMoveEvent(QMouseEvent *e) {
 		if (_dragging) {
 			if (_favorites && _pressedIndex >= 0) {
 				const auto target = itemAt(e->pos());
-				if (target >= 0 && target != _pressedIndex) {
+				if (target >= 0 && target != _pressedIndex
+					&& &_items[target].peer->session() == &_items[_pressedIndex].peer->session()) {
 					auto item = std::move(_items[_pressedIndex]);
 					_items.erase(begin(_items) + _pressedIndex);
 					_items.insert(begin(_items) + target, std::move(item));
@@ -701,11 +762,14 @@ void RecentChatsBar::mouseMoveEvent(QMouseEvent *e) {
 void RecentChatsBar::mouseReleaseEvent(QMouseEvent *e) {
 	if (e->button() == Qt::LeftButton) {
 		if (_favorites && _dragging && _pressedIndex >= 0) {
+			const auto source = &_items[_pressedIndex].peer->session();
 			auto ids = std::vector<PeerId>();
 			for (const auto &item : _items) {
-				ids.push_back(item.peer->id);
+				if (&item.peer->session() == source) {
+					ids.push_back(item.peer->id);
+				}
 			}
-			Data::SetFavoriteChats(_session, std::move(ids));
+			Data::SetFavoriteChats(source, std::move(ids));
 		}
 		if (!_dragging && _pressedIndex >= 0 && _pressedIndex == itemAt(e->pos())) {
 			const auto peer = _items[_pressedIndex].peer;
@@ -775,7 +839,7 @@ void RecentChatsBar::contextMenuEvent(QContextMenuEvent *e) {
 	_menu = base::make_unique_q<Ui::PopupMenu>(
 		this,
 		st::popupMenuWithIcons);
-	if (controller->isPrimary()
+	if (&peer->session() == session && controller->isPrimary()
 		&& Data::MarsgramFeatureEnabled(
 			session,
 			Data::MarsgramFeature::MultiChat)
@@ -789,7 +853,7 @@ void RecentChatsBar::contextMenuEvent(QContextMenuEvent *e) {
 			},
 			&st::menuIconNewWindow);
 	}
-	const auto favorite = ranges::contains(Data::FavoriteChats(session), peer->id);
+	const auto favorite = ranges::contains(Data::FavoriteChats(&peer->session()), peer->id);
 	_menu->addAction(
 		favorite ? tr::lng_faved_stickers_remove(tr::now) : tr::lng_faved_stickers_add(tr::now),
 		[=] { Data::ToggleFavoriteChat(peer); },
@@ -862,7 +926,9 @@ public:
 		_bar->peerClicked() | rpl::on_next([=](not_null<PeerData*> peer) {
 			_open = false;
 			layoutDock();
-			if ((QApplication::keyboardModifiers() & Qt::ShiftModifier)
+			if (&peer->session() != session) {
+				HistoryView::ShowForeignChat(controller, peer->owner().history(peer));
+			} else if ((QApplication::keyboardModifiers() & Qt::ShiftModifier)
 				&& Data::MarsgramFeatureEnabled(session, Data::MarsgramFeature::MultiChat)) {
 				controller->openInSplitPane(peer->owner().history(peer));
 			} else {
@@ -876,7 +942,7 @@ public:
 			layoutDock();
 			setVisible(!empty);
 		}, lifetime());
-		Data::FavoriteChatsChanged(session) | rpl::on_next([=] {
+		_bar->itemsUpdates() | rpl::on_next([=] {
 			layoutDock();
 		}, lifetime());
 		Data::SmartTabsChanged(session) | rpl::on_next([=] {

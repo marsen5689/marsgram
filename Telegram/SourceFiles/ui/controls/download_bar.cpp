@@ -137,11 +137,30 @@ void DownloadBar::refreshIcon() {
 }
 
 void DownloadBar::refreshInfo(const DownloadBarProgress &progress) {
+	const auto now = crl::now();
+	const auto elapsed = now - _sampleTime;
+	if (!_sampleTime || _sample.total != progress.total
+		|| progress.ready < _sample.ready || progress.ready >= progress.total) {
+		_bytesPerSecond = 0;
+		_sample = progress;
+		_sampleTime = now;
+	} else if (elapsed >= 750) {
+		_bytesPerSecond = (progress.ready - _sample.ready) * 1000 / elapsed;
+		_sample = progress;
+		_sampleTime = now;
+	}
+	auto details = FormatDownloadText(progress.ready, progress.total);
+	if (_bytesPerSecond > 0) {
+		const auto seconds = (progress.total - progress.ready + _bytesPerSecond - 1)
+			/ _bytesPerSecond;
+		details += u" · "_q + FormatSizeText(_bytesPerSecond)
+			+ tr::lng_marsgram_per_second(tr::now)
+			+ u" · ~"_q + FormatDurationText(seconds);
+	}
 	_info.setMarkedText(
 		st::downloadInfoStyle,
 		(progress.ready < progress.total
-			? tr::marked(
-				FormatDownloadText(progress.ready, progress.total))
+			? tr::marked(details)
 			: Text::Link((_content.count > 1)
 				? tr::lng_downloads_view_in_section(tr::now)
 				: tr::lng_downloads_view_in_chat(tr::now))));

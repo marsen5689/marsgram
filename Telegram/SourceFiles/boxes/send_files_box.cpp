@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/send_files_box.h"
 
 #include "base/call_delayed.h"
+#include "base/base_file_utilities.h"
 #include "base/event_filter.h"
 #include "boxes/premium_limits_box.h"
 #include "boxes/premium_preview_box.h"
@@ -168,7 +169,8 @@ void RenameFileBox(
 			&& newName.endsWith(extension, Qt::CaseInsensitive)) {
 			newName.chop(extension.size());
 		}
-		if (newName.isEmpty()) {
+		if (newName.isEmpty() || newName == u"."_q || newName == u".."_q
+			|| newName.endsWith('.') || base::FileNameFromUserString(newName) != newName) {
 			field->showError();
 			return;
 		}
@@ -1855,7 +1857,7 @@ void SendFilesBox::pushBlock(int from, int till) {
 		if (!canEditFileData) {
 			return;
 		}
-		const auto allowExtensionEdit = file.path.isEmpty() && !file.archive;
+		const auto allowExtensionEdit = !file.archive;
 		_show->show(Box(
 			RenameFileBox,
 			file.displayName,

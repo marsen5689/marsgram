@@ -77,7 +77,7 @@ bool Provider::isPossiblyMyItem(not_null<const HistoryItem*> item) {
 }
 
 std::optional<int> Provider::fullCount() {
-	return _queryWords.empty()
+	return !searchMode()
 		? _fullCount
 		: (_foundCount || _fullCount.has_value())
 		? _foundCount
@@ -101,10 +101,19 @@ void Provider::setSearchQuery(QString query) {
 	}
 	_query = query;
 	auto words = TextUtilities::PrepareSearchWords(_query);
-	if (!_started || _queryWords == words) {
+	if (_queryWords == words) {
 		return;
 	}
 	_queryWords = std::move(words);
+	refilter();
+}
+
+void Provider::setFilter(Filter filter) {
+	_filter = filter;
+	refilter();
+}
+
+void Provider::refilter() {
 	if (searchMode()) {
 		_foundCount = 0;
 		for (auto &element : _elements) {
@@ -216,6 +225,13 @@ void Provider::performAdd() {
 		_downloaded.emplace(element.item);
 		if (!_downloading.remove(element.item)) {
 			addElementNow(std::move(element));
+		} else if (_filter == Filter::Active || _filter == Filter::Finished) {
+			const auto i = ranges::find(_elements, element.item, &Element::item);
+			if (i != end(_elements)) {
+				const auto found = computeIsFound(*i);
+				_foundCount += int(found) - int(i->found);
+				i->found = found;
+			}
 		}
 	}
 	refreshPostponed(true);
@@ -382,7 +398,7 @@ bool Provider::isAfter(
 }
 
 bool Provider::searchMode() const {
-	return !_queryWords.empty();
+	return _filter != Filter::All || !_queryWords.empty();
 }
 
 void Provider::fillSearchIndex(Element &element) {
@@ -401,7 +417,23 @@ void Provider::fillSearchIndex(Element &element) {
 }
 
 bool Provider::computeIsFound(const Element &element) const {
-	Expects(!_queryWords.empty());
+	Expects(searchMode());
+	if (_filter == Filter::Active || _filter == Filter::Finished) {
+		if (_downloading.contains(element.item) != (_filter == Filter::Active)) {
+			return false;
+		}
+	} else if (_filter != Filter::All) {
+		const auto media = element.item->media();
+		const auto doc = media ? media->document() : nullptr;
+		const auto kind = (media && media->photo()) || (doc && doc->isImage())
+			? Filter::Photos
+			: (doc && doc->isVideoFile()) ? Filter::Videos
+			: (doc && (doc->isAudioFile() || doc->isVoiceMessage())) ? Filter::Audio
+			: Filter::Other;
+		if (_filter != kind) {
+			return false;
+		}
+	}
 
 	const auto has = [&](const QString &queryWord) {
 		if (!element.letters.contains(queryWord.front())) {
@@ -519,7 +551,7 @@ void Provider::applyDragSelection(
 		selected.clear();
 		return;
 	}
-	const auto search = !_queryWords.isEmpty();
+	const auto search = searchMode();
 	const auto selectLimit = _storiesAddToAlbumId
 		? _controller->session().appConfig().storiesAlbumLimit()
 		: MaxSelectedItems;

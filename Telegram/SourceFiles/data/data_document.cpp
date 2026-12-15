@@ -171,6 +171,10 @@ QString FileNameUnsafe(
 				fil = QString();
 			}
 		}
+		// Avoid appending the original suffix after a manual extension change.
+		if (savingAs && !ext.isEmpty() && fil.contains(sep)) {
+			fil = FileDialog::AllFilesFilter();
+		}
 		return filedialogGetSaveFile(name, title, fil, name) ? name : QString();
 	}
 

@@ -62,6 +62,7 @@ struct SettingsState {
 		{ u"version"_q, kVersion },
 		{ u"photo_size"_q, Data::RecentChatsPhotoSize(session) },
 		{ u"recent_limit"_q, Data::RecentLimit(session) },
+		{ u"layout_shortcut"_q, Data::LayoutShortcut(session) },
 		{ u"ghost_read"_q, Data::GhostReadEnabled(session) },
 		{ u"ghost_action"_q, Data::GhostReadOnAction(session) },
 		{ u"smart_tabs"_q, Data::SmartTabsEnabled(session) },
@@ -104,6 +105,11 @@ struct SettingsState {
 		return {};
 	}
 	const auto limit = data.value(u"recent_limit"_q);
+	const auto shortcut = data.value(u"layout_shortcut"_q);
+	if (!shortcut.isUndefined() && (shortcut.toInt(-1) < 0
+		|| shortcut.toInt(-1) >= Data::kLayoutShortcutCount)) {
+		return {};
+	}
 	if (!limit.isUndefined() && (limit.toInt() < 1 || limit.toInt() > 100)) {
 		return {};
 	}
@@ -147,6 +153,9 @@ void Apply(Session session, const QJsonObject &data) {
 			data.value(key).toBool());
 	}
 	Data::SetRecentChatsPhotoSize(session, data.value(u"photo_size"_q).toInt());
+	if (data.contains(u"layout_shortcut"_q)) {
+		Data::SetLayoutShortcut(session, data.value(u"layout_shortcut"_q).toInt());
+	}
 	if (data.contains(u"recent_limit"_q)) {
 		Data::SetRecentLimit(session, data.value(u"recent_limit"_q).toInt());
 	}

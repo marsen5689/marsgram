@@ -2735,10 +2735,10 @@ void ParticipantsBoxController::applyRoleSectionHeaders() {
 	}
 }
 
-void ParticipantsBoxController::preloadAdmins() {
+void ParticipantsBoxController::preloadAdmins(bool forFilter) {
 	if (_adminsPreloaded
 		|| _adminsRequestId
-		|| !_groupByRole.current()
+		|| (!forFilter && !_groupByRole.current())
 		|| (_role != Role::Profile && _role != Role::Members)) {
 		return;
 	}

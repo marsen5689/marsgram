@@ -22,6 +22,7 @@ constexpr auto kRecentHistoryPref = "marsgram_recent_history"_cs;
 constexpr auto kRecentPhotoSizePref = "marsgram_recent_photo_size"_cs;
 constexpr auto kFavorites = "marsgram_favorites"_cs;
 constexpr auto kRecentLimit = "marsgram_recent_limit"_cs;
+constexpr auto kLayoutKey = "marsgram_layout_shortcut"_cs;
 
 class MarsgramState final {
 public:
@@ -82,6 +83,9 @@ private:
 	case MarsgramFeature::RecentNames: return "marsgram_recent_names";
 	case MarsgramFeature::RecentExcludeFavorites: return "marsgram_recent_exclude";
 	case MarsgramFeature::RecentRemember: return "marsgram_recent_remember";
+	case MarsgramFeature::ForeignFavorites: return "marsgram_foreign_favorites";
+	case MarsgramFeature::MemberTabs: return "marsgram_member_tabs";
+	case MarsgramFeature::FollowKeyboardLayout: return "marsgram_follow_keyboard_layout";
 	case MarsgramFeature::kCount: break;
 	}
 	Unexpected("Feature in Data::PrefKey.");
@@ -89,6 +93,9 @@ private:
 
 [[nodiscard]] bool EnabledByDefault(MarsgramFeature feature) {
 	return (feature != MarsgramFeature::ForcedNotifySound)
+		&& (feature != MarsgramFeature::ForeignFavorites)
+		&& (feature != MarsgramFeature::MemberTabs)
+		&& (feature != MarsgramFeature::FollowKeyboardLayout)
 		&& (feature != MarsgramFeature::RecentBottom)
 		&& (feature != MarsgramFeature::RecentNames)
 		&& (feature != MarsgramFeature::RecentExcludeFavorites)
@@ -255,6 +262,18 @@ rpl::producer<bool> MarsgramFeatureValue(
 		not_null<Main::Session*> session,
 		MarsgramFeature feature) {
 	return LookupMarsgram(session).value(feature);
+}
+
+int LayoutShortcut(not_null<Main::Session*> session) {
+	const auto index = session->local().readPref<int>(kLayoutKey, 1);
+	return (index >= 0 && index < kLayoutShortcutCount) ? index : 1;
+}
+
+void SetLayoutShortcut(not_null<Main::Session*> session, int index) {
+	if (index >= 0 && index < kLayoutShortcutCount && index != LayoutShortcut(session)) {
+		session->local().writePref<int>(kLayoutKey, index);
+		Core::MarsgramSettingsChanged(session);
+	}
 }
 
 int RecentLimit(not_null<Main::Session*> session) {

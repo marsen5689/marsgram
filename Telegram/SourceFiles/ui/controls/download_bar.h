@@ -59,6 +59,9 @@ private:
 	PlainShadow _shadow;
 	DownloadBarContent _content;
 	rpl::variable<DownloadBarProgress> _progress;
+	DownloadBarProgress _sample;
+	crl::time _sampleTime = 0;
+	int64 _bytesPerSecond = 0;
 	Ui::Animations::Simple _finishedAnimation;
 	bool _finished = false;
 	QImage _documentIconLarge;

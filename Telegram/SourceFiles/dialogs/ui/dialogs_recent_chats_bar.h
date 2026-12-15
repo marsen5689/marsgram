@@ -57,6 +57,7 @@ public:
 
 	void pushPeer(not_null<PeerData*> peer);
 	[[nodiscard]] int preferredWidth() const { return contentWidth(); }
+	[[nodiscard]] auto itemsUpdates() const { return _itemsUpdates.events(); }
 
 	[[nodiscard]] bool empty() const {
 		return _empty.current();
@@ -88,6 +89,7 @@ private:
 	struct Item {
 		not_null<PeerData*> peer;
 		Ui::PeerUserpicView userpicView;
+		Ui::PeerUserpicView accountView;
 	};
 
 	[[nodiscard]] bool hasPeer(not_null<PeerData*> peer) const;
@@ -100,6 +102,7 @@ private:
 	void saveHistory() const;
 	void itemsChanged();
 	void rebuildVisible();
+	void watchFavorites();
 	void refreshEmpty();
 	void applyPhotoSize(int size);
 	[[nodiscard]] int photoTop() const;
@@ -115,6 +118,9 @@ private:
 	Metrics _metrics;
 	const bool _favorites = false;
 	bool _names = false;
+	rpl::lifetime _accountsLifetime;
+	rpl::lifetime _sourcesLifetime;
+	rpl::event_stream<> _itemsUpdates;
 	std::vector<int> _visible;
 	std::vector<Item> _items;
 	std::vector<PeerId> _pinned;

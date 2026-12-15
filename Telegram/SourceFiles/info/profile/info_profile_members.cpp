@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/peers/add_participants_box.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
+#include "data/data_marsgram.h"
 #include "data/data_user.h"
 #include "info/members/info_members_widget.h"
 #include "info/profile/info_profile_icon.h"
@@ -26,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/boxes/confirm_box.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/buttons.h"
+#include "ui/widgets/discrete_sliders.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/wrap/padding_wrap.h"
@@ -293,7 +295,21 @@ void Members::setupButtons() {
 }
 
 void Members::setupList() {
-	const auto topSkip = _header ? _header->height() : 0;
+	const auto header = _header ? _header->height() : 0;
+	if (_peer->isChat() || !_peer->asChannel() || _peer->asChannel()->canViewMembers()) {
+		_filterTabs = Ui::CreateChild<Ui::SettingsSlider>(this);
+		_filterTabs->setSections(std::vector<QString>{
+			tr::lng_marsgram_members_all(tr::now),
+			tr::lng_marsgram_admins_short(tr::now),
+			tr::lng_marsgram_members_bots(tr::now),
+			tr::lng_marsgram_members_contacts_only(tr::now),
+		});
+		_filterTabs->sectionActivated() | rpl::on_next([=](int index) {
+			if (index >= 0 && index < 4) {
+				setMemberFilter(MemberFilter(index));
+			}
+		}, _filterTabs->lifetime());
+	}
 	_listController->setStyleOverrides(&st::infoMembersList);
 	_listController->setStoriesShown(true);
 	_list = object_ptr<ListWidget>(
@@ -309,10 +325,25 @@ void Members::setupList() {
 	}, _list->lifetime());
 	widthValue(
 	) | rpl::on_next([this](int newWidth) {
+		if (_filterTabs) {
+			_filterTabs->resizeToWidth(newWidth);
+		}
 		_list->resizeToWidth(newWidth);
 	}, _list->lifetime());
-	_list->heightValue(
-	) | rpl::on_next([=](int listHeight) {
+	rpl::combine(
+		_list->heightValue(),
+		Data::MarsgramFeatureValue(&_peer->session(), Data::MarsgramFeature::MemberTabs)
+	) | rpl::on_next([=](int listHeight, bool enabled) {
+		if (_filterTabs) {
+			_filterTabs->moveToLeft(0, header);
+			_filterTabs->setVisible(enabled);
+			if (!enabled && !_filterButton && _filter != MemberFilter::All) {
+				setMemberFilter(MemberFilter::All);
+				listHeight = _list->height();
+			}
+		}
+		const auto topSkip = header + ((_filterTabs && enabled) ? _filterTabs->height() : 0);
+		_list->moveToLeft(0, topSkip);
 		auto newHeight = (listHeight > st::membersMarginBottom)
 			? (topSkip
 				+ listHeight
@@ -320,7 +351,6 @@ void Members::setupList() {
 			: topSkip;
 		resize(width(), newHeight);
 	}, _list->lifetime());
-	_list->moveToLeft(0, topSkip);
 }
 
 int Members::resizeGetHeight(int newWidth) {
@@ -522,6 +552,12 @@ void Members::setMemberFilter(MemberFilter filter) {
 		return;
 	}
 	_filter = filter;
+	if (_filterTabs && _filterTabs->activeSection() != int(filter)) {
+		_filterTabs->setActiveSectionFast(int(filter));
+	}
+	if (filter == MemberFilter::Admins) {
+		_listController->loadMemberAdmins();
+	}
 	if (!_searching) {
 		ApplyMemberFilter(_list.data(), *_listController, _filter);
 		_list->refreshRows();

@@ -72,6 +72,8 @@ Fn<bool(
 Fn<void(QString now, Fn<void(QString)> save)> DefaultEditLanguageCallback(
 	std::shared_ptr<Ui::Show> show);
 
+[[nodiscard]] QKeyCombination MessageLayoutShortcut(int index);
+
 struct MessageFieldHandlersArgs {
 	not_null<Main::Session*> session;
 	std::shared_ptr<Main::SessionShow> show; // may be null

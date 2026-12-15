@@ -20,6 +20,7 @@ public:
 		QMargins margins = {});
 
 	void setLeft(int value);
+	void setCountAndRemaining(int count, int remaining);
 
 private:
 	int _lastValue = 0;

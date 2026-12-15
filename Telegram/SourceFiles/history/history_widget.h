@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include <map>
+
 #include "chat_helpers/field_characters_count_manager.h"
 #include "chat_helpers/rich_paste_toast.h"
 #include "data/data_report.h"
@@ -427,6 +429,7 @@ private:
 	void setTabbedPanel(std::unique_ptr<TabbedPanel> panel);
 	void updateField();
 	void fieldChanged();
+	void showDraftVersions(PeerId peer);
 	[[nodiscard]] bool suppressSendAction() const;
 	void fieldFocused();
 	void fieldResized();
@@ -991,6 +994,9 @@ private:
 	std::shared_ptr<Ui::ChatStyle> _fieldChatStyle;
 	bool _cmdStartShown = false;
 	object_ptr<Ui::InputField> _field;
+	PeerId _previousDraftPeer;
+	TextWithTags _previousDraft;
+	std::map<PeerId, std::vector<TextWithTags>> _draftVersions;
 	std::unique_ptr<HistoryView::Controls::RichDraftPreview> _richDraftPreview;
 	base::unique_qptr<Ui::RpWidget> _fieldDisabled;
 	std::unique_ptr<Ui::RpWidget> _sendRestriction;

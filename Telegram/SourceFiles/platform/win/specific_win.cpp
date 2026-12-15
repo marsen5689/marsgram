@@ -790,6 +790,24 @@ CoreCounts CountCores() {
 	return result;
 }
 
+void SelectKeyboardLanguage(bool russian) {
+	const auto target = russian ? LANG_RUSSIAN : LANG_ENGLISH;
+	if (PRIMARYLANGID(LOWORD(GetKeyboardLayout(0))) == target) {
+		return;
+	}
+	const auto count = GetKeyboardLayoutList(0, nullptr);
+	if (count > 0) {
+		auto layouts = std::vector<HKL>(count);
+		layouts.resize(GetKeyboardLayoutList(count, layouts.data()));
+		for (const auto layout : layouts) {
+			if (PRIMARYLANGID(LOWORD(layout)) == target) {
+				ActivateKeyboardLayout(layout, 0);
+				return;
+			}
+		}
+	}
+}
+
 std::vector<QString> KeyboardLanguages() {
 	auto result = std::vector<QString>();
 	const auto add = [&](HKL layout) {

@@ -8,13 +8,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/downloads/info_downloads_inner_widget.h"
 
 #include "info/downloads/info_downloads_widget.h"
+#include "info/downloads/info_downloads_provider.h"
 #include "info/media/info_media_list_widget.h"
 #include "info/info_controller.h"
 #include "lang/lang_keys.h"
 #include "ui/widgets/labels.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/popup_menu.h"
 #include "ui/search_field_controller.h"
 
 #include "styles/style_info.h"
+#include "styles/style_settings.h"
 
 namespace Info::Downloads {
 
@@ -109,7 +113,33 @@ bool InnerWidget::showInternal(not_null<Memento*> memento) {
 }
 
 object_ptr<Media::ListWidget> InnerWidget::setupList() {
-	auto result = object_ptr<Media::ListWidget>(this, _controller);
+	auto provider = std::make_unique<Provider>(_controller);
+	const auto raw = provider.get();
+	auto result = object_ptr<Media::ListWidget>(this, _controller, std::move(provider));
+	const auto titles = QStringList{
+		tr::lng_filters_all_short(tr::now),
+		tr::lng_sr_message_downloading(tr::now),
+		tr::lng_emoji_set_ready(tr::now),
+		tr::lng_media_type_photos(tr::now),
+		tr::lng_media_type_videos(tr::now),
+		tr::lng_send_text_type_music(tr::now),
+		tr::lng_marsgram_other_files(tr::now),
+	};
+	const auto current = lifetime().make_state<rpl::variable<int>>(0);
+	_filters = Ui::CreateChild<Ui::SettingsButton>(
+		this, current->value() | rpl::map([=](int index) {
+			return tr::lng_marsgram_download_filter(tr::now) + u": "_q + titles.at(index);
+		}), st::settingsButtonNoIcon);
+	_filters->setClickedCallback([=] {
+		const auto menu = new Ui::PopupMenu(_filters);
+		for (auto i = 0; i < titles.size(); ++i) {
+			menu->addAction(titles.at(i), crl::guard(this, [=] {
+				*current = i;
+				raw->setFilter(Provider::Filter(i));
+			}));
+		}
+		menu->popup(_filters->mapToGlobal(QPoint(0, _filters->height())));
+	});
 	result->heightValue(
 	) | rpl::on_next(
 		[this] { refreshHeight(); },
@@ -157,6 +187,7 @@ int InnerWidget::resizeGetHeight(int newWidth) {
 	_inResize = true;
 	auto guard = gsl::finally([this] { _inResize = false; });
 
+	_filters->resizeToWidth(newWidth);
 	_list->resizeToWidth(newWidth);
 	_empty->resizeToWidth(newWidth);
 	return recountHeight();
@@ -170,7 +201,7 @@ void InnerWidget::refreshHeight() {
 }
 
 int InnerWidget::recountHeight() {
-	auto top = 0;
+	auto top = _filters ? _filters->height() : 0;
 	auto listHeight = 0;
 	if (_list) {
 		_list->moveToLeft(0, top);

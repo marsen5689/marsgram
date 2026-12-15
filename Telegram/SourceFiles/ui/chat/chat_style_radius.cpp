@@ -15,6 +15,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Ui {
 namespace {
 
+base::options::option<int> Roundness({
+	.id = "marsgram-bubble-roundness",
+	.name = "Message bubble roundness (%)",
+	.defaultValue = 100,
+	.restartRequired = true,
+});
+
+int AdjustRadius(int radius) {
+	// Corner masks are cached for the lifetime of the process.
+	static const auto percent = BubbleRoundness();
+	return std::max(1, (radius * percent + 50) / 100);
+}
+
 base::options::toggle UseSmallMsgBubbleRadius({
 	.id = kOptionUseSmallMsgBubbleRadius,
 	.name = "Use small message bubble radius",
@@ -26,8 +39,16 @@ base::options::toggle UseSmallMsgBubbleRadius({
 
 const char kOptionUseSmallMsgBubbleRadius[] = "use-small-msg-bubble-radius";
 
+int BubbleRoundness() {
+	return std::clamp(Roundness.value(), 0, 100);
+}
+
+void SetBubbleRoundness(int percent) {
+	Roundness.set(std::clamp(percent, 0, 100));
+}
+
 int BubbleRadiusSmall() {
-	return st::bubbleRadiusSmall;
+	return AdjustRadius(st::bubbleRadiusSmall);
 }
 
 int BubbleRadiusLarge() {
@@ -38,7 +59,7 @@ int BubbleRadiusLarge() {
 			return st::bubbleRadiusLarge;
 		}
 	}();
-	return result;
+	return AdjustRadius(result);
 }
 
 int BubbleCornerRadius(BubbleCornerRounding corner) {

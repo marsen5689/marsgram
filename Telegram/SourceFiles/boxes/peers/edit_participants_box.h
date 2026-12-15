@@ -231,6 +231,7 @@ public:
 	[[nodiscard]] rpl::producer<int> fullCountValue() const;
 
 	void setGroupByRole(bool grouped);
+	void loadMemberAdmins() { preloadAdmins(true); }
 	[[nodiscard]] rpl::producer<bool> groupByRoleValue() const;
 	[[nodiscard]] rpl::producer<bool> groupByRoleAvailableValue() const;
 	[[nodiscard]] const ParticipantsAdditionalData &participantDetails() const {
@@ -327,7 +328,7 @@ private:
 	void fullListRefresh();
 	void refreshRows();
 	void resort();
-	void preloadAdmins();
+	void preloadAdmins(bool forFilter = false);
 	void sortByRoleAndName();
 	void applyRoleSectionHeaders();
 	[[nodiscard]] int memberRoleTier(not_null<PeerData*> peer) const;

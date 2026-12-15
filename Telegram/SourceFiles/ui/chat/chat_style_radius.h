@@ -12,6 +12,8 @@ namespace Ui {
 enum class BubbleCornerRounding : uchar;
 
 [[nodiscard]] int BubbleRadiusSmall();
+[[nodiscard]] int BubbleRoundness();
+void SetBubbleRoundness(int percent);
 [[nodiscard]] int BubbleRadiusLarge();
 [[nodiscard]] int BubbleCornerRadius(BubbleCornerRounding corner);
 

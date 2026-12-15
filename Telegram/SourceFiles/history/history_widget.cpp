@@ -206,6 +206,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/inner_dropdown.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
+#include "ui/layers/generic_box.h"
 #include "ui/emoji_config.h"
 #include "ui/item_text_options.h"
 #include "ui/painter.h"
@@ -228,6 +229,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_info.h"
 #include "styles/style_iv.h"
 #include "styles/style_layers.h"
+#include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
 #include "styles/style_window.h"
 
 #include <QtGui/QWindow>
@@ -533,6 +536,17 @@ HistoryWidget::HistoryWidget(
 				.canUse = [=] { return canUseComposeStash(); },
 			});
 	}
+	_field->addContextMenuHook([=](Ui::InputField::ContextMenuRequest request) {
+		if (!_history || _editMsgId || !_draftVersions.contains(_history->peer->id)) {
+			return;
+		}
+		const auto peer = _history->peer->id;
+		request.customizePopupMenu(crl::guard(this, [=](not_null<Ui::PopupMenu*> menu) {
+			menu->addAction(tr::lng_marsgram_drafts(tr::now), crl::guard(this, [=] {
+				showDraftVersions(peer);
+			}), &st::menuIconRestore);
+		}));
+	});
 	_field->changes(
 	) | rpl::on_next([=] {
 		fieldChanged();
@@ -2420,7 +2434,57 @@ bool HistoryWidget::suppressSendAction() const {
 			_field->getLastText()));
 }
 
+void HistoryWidget::showDraftVersions(PeerId peer) {
+	const auto i = _draftVersions.find(peer);
+	if (i == end(_draftVersions)) {
+		return;
+	}
+	const auto versions = i->second;
+	controller()->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(tr::lng_marsgram_drafts());
+		const auto parent = box->verticalLayout();
+		for (const auto &version : versions) {
+			const auto button = parent->add(object_ptr<Ui::SettingsButton>(
+				parent, rpl::single(version.text.simplified()), st::settingsButtonNoIcon));
+			button->setAllowTextLines(2);
+			button->setClickedCallback(crl::guard(this, [=] {
+				if (_history && _history->peer->id == peer && !_editMsgId) {
+					setFieldText(version, TextUpdateEvent::SaveDraft, FieldHistoryAction::NewEntry);
+				}
+				box->closeBox();
+			}));
+		}
+		box->addLeftButton(tr::lng_recent_clear(), crl::guard(this, [=] {
+			_draftVersions.erase(peer);
+			box->closeBox();
+		}));
+		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+	}));
+}
+
 void HistoryWidget::fieldChanged() {
+	if (_history && !_editMsgId) {
+		const auto peer = _history->peer->id;
+		const auto &now = _field->getTextWithTags();
+		if ((_textUpdateEvents & TextUpdateEvent::SaveDraft)
+			&& peer == _previousDraftPeer && !_previousDraft.text.isEmpty()
+			&& !now.text.contains(_previousDraft.text)) {
+			// Keep the text before a run of backspaces, not every shorter prefix.
+			auto &versions = _draftVersions[peer];
+			if (versions.empty()
+				|| !versions.front().text.startsWith(_previousDraft.text)) {
+				versions.insert(begin(versions), _previousDraft);
+				if (versions.size() > 15) {
+					versions.pop_back();
+				}
+			}
+		}
+		_previousDraft = now;
+		_previousDraftPeer = peer;
+	} else {
+		_previousDraft = {};
+		_previousDraftPeer = {};
+	}
 	if (_stashHintManager) {
 		const auto save = bool(
 			_textUpdateEvents & TextUpdateEvent::SaveDraft);
@@ -10780,31 +10844,38 @@ void HistoryWidget::checkCharsCount() {
 }
 
 void HistoryWidget::checkCharsLimitation() {
-	if (!_history || !_editMsgId) {
+	if (!_history || !_fieldCharsCountManager.count()) {
 		_charsLimitation = nullptr;
 		return;
 	}
-	const auto item = session().data().message(_history->peer, _editMsgId);
-	if (!item) {
+	const auto item = _editMsgId
+		? session().data().message(_history->peer, _editMsgId)
+		: nullptr;
+	if (_editMsgId && !item) {
 		_charsLimitation = nullptr;
 		return;
 	}
-	const auto hasMediaWithCaption = item->media()
+	const auto hasMediaWithCaption = item && item->media()
 		&& item->media()->allowsEditCaption();
 	const auto limits = Data::PremiumLimits(&session());
 	const auto maxTextSize = hasMediaWithCaption
 		? limits.captionLengthCurrent()
 		: limits.messageLengthCurrent();
 	const auto remove = _fieldCharsCountManager.count() - maxTextSize;
-	if (remove > 0) {
+	if (remove > 0 || !_editMsgId) {
 		if (!_charsLimitation) {
 			_charsLimitation = base::make_unique_q<CharactersLimitLabel>(
 				this,
 				_send.get(),
 				style::al_bottom);
-			_charsLimitation->show();
+			_charsLimitation->showOn(_field->shownValue());
+			_charsLimitation->setAttribute(Qt::WA_TransparentForMouseEvents);
 		}
-		_charsLimitation->setLeft(remove);
+		if (_editMsgId) {
+			_charsLimitation->setLeft(remove);
+		} else {
+			_charsLimitation->setCountAndRemaining(_fieldCharsCountManager.count(), -remove);
+		}
 	} else {
 		_charsLimitation = nullptr;
 	}

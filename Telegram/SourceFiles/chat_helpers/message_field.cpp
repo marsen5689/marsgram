@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/ui_integration.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_document.h"
+#include "data/data_marsgram.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "history/view/controls/compose_controls_common.h"
@@ -31,6 +32,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lottie/lottie_icon.h"
 #include "main/main_session.h"
 #include "mainwindow.h"
+#ifdef Q_OS_WIN
+#include "platform/win/specific_win.h"
+#endif
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_common.h"
 #include "ui/boxes/calendar_box.h"
@@ -63,9 +67,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QMimeData>
 #include <QtCore/QStack>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QKeyEvent>
+#include <QtGui/QKeySequence>
+#include <QtGui/QTextDocument>
 #include <QtGui/QTextBlock>
 #include <QtGui/QClipboard>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QTextEdit>
 
 namespace {
 
@@ -378,7 +386,116 @@ TextWithEntities StripSupportHashtag(TextWithEntities text) {
 	return text;
 }
 
+void CorrectLayout(
+		not_null<Ui::InputField*> field,
+		not_null<Main::Session*> session) {
+	if (field->rawTextEdit()->isReadOnly()) {
+		return;
+	}
+	constexpr auto en = QStringView(
+		u"`qwertyuiop[]asdfghjkl;'zxcvbnm,./"
+		u"~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?"
+		u"@#$^&|");
+	constexpr auto ru = QStringView(
+		u"ёйцукенгшщзхъфывапролджэячсмитьбю."
+		u"ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,"
+		u"\"№;:?/");
+	static_assert(en.size() == ru.size());
+	const auto cursor = field->textCursor();
+	const auto anchor = cursor.anchor();
+	const auto position = cursor.position();
+	auto value = field->getTextWithTags();
+	// Inline emoji occupy one cursor position but may span several UTF-16 units.
+	const auto offset = [&](int pos) {
+		return field->getTextWithTagsPart(0, pos).text.size();
+	};
+	const auto from = cursor.hasSelection() ? offset(cursor.selectionStart()) : 0;
+	const auto till = cursor.hasSelection() ? offset(cursor.selectionEnd()) : value.text.size();
+	auto latin = 0;
+	auto cyrillic = 0;
+	for (auto i = from; i < till; ++i) {
+		const auto ch = value.text.at(i);
+		if (ch.isLetter()) {
+			latin += en.contains(ch);
+			cyrillic += ru.contains(ch);
+		}
+	}
+	if (!latin && !cyrillic) {
+		return;
+	}
+	const auto russian = latin >= cyrillic;
+	const auto source = russian ? en : ru;
+	const auto target = russian ? ru : en;
+	for (auto i = from; i < till; ++i) {
+		const auto index = source.indexOf(value.text.at(i));
+		if (index >= 0) {
+			value.text[i] = target.at(index);
+		}
+	}
+	// Each replacement has the same length, so tag offsets remain valid.
+	field->setTextWithTags(value, Ui::InputField::HistoryAction::NewEntry);
+	auto restored = field->textCursor();
+	const auto last = restored.document()->characterCount() - 1;
+	restored.setPosition(std::min(anchor, last));
+	restored.setPosition(std::min(position, last), QTextCursor::KeepAnchor);
+	field->setTextCursor(restored);
+#ifdef Q_OS_WIN
+	if (Data::MarsgramFeatureEnabled(session, Data::MarsgramFeature::FollowKeyboardLayout)) {
+		Platform::SelectKeyboardLanguage(russian);
+	}
+#endif
+}
+
+void SetupLayoutCorrection(
+		not_null<Ui::InputField*> field,
+		not_null<Main::Session*> session) {
+	field->addContextMenuHook([=](Ui::InputField::ContextMenuRequest request) {
+		if (field->empty() || field->rawTextEdit()->isReadOnly()) {
+			return;
+		}
+		request.customizePopupMenu(crl::guard(field, [=](not_null<Ui::PopupMenu*> menu) {
+			const auto index = Data::LayoutShortcut(session);
+			auto title = tr::lng_marsgram_layout_correct(tr::now);
+			if (index) {
+				title += u"\t"_q + QKeySequence(MessageLayoutShortcut(index)).toString(
+					QKeySequence::NativeText);
+			}
+			menu->addAction(title, crl::guard(field, [=] {
+				CorrectLayout(field, session);
+			}), &st::menuIconTranslate);
+		}));
+	});
+	base::install_event_filter(field->rawTextEdit(), [=](not_null<QEvent*> event) {
+		if (event->type() != QEvent::KeyPress && event->type() != QEvent::ShortcutOverride) {
+			return base::EventFilterResult::Continue;
+		}
+		const auto key = static_cast<QKeyEvent*>(event.get());
+		if (key->key() != Qt::Key_F8 && key->key() != Qt::Key_F9) {
+			return base::EventFilterResult::Continue;
+		}
+		const auto index = Data::LayoutShortcut(session);
+		if (!index || key->keyCombination() != MessageLayoutShortcut(index)
+			|| field->empty() || field->rawTextEdit()->isReadOnly()) {
+			return base::EventFilterResult::Continue;
+		}
+		event->accept();
+		if (event->type() == QEvent::KeyPress && !key->isAutoRepeat()) {
+			CorrectLayout(field, session);
+		}
+		return base::EventFilterResult::Cancel;
+	});
+}
+
 } // namespace
+
+QKeyCombination MessageLayoutShortcut(int index) {
+	switch (index) {
+	case 1: return Qt::CTRL | Qt::Key_F8;
+	case 2: return Qt::CTRL | Qt::Key_F9;
+	case 3: return QKeyCombination(Qt::Key_F8);
+	default: return QKeyCombination();
+	}
+}
 
 QString PrepareMentionTag(not_null<UserData*> user) {
 	return TextUtilities::kMentionTagStart
@@ -542,6 +659,7 @@ auto InitMessageFieldHandlers(MessageFieldHandlersArgs &&args)
 	};
 	const auto field = args.field;
 	const auto session = args.session;
+	SetupLayoutCorrection(field, session);
 	field->setTagMimeProcessor(FieldTagMimeProcessor(
 		session,
 		args.allowPremiumEmoji,

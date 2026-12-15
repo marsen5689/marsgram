@@ -17,6 +17,7 @@ namespace Ui {
 class InputField;
 class CrossButton;
 class IconButton;
+class SettingsSlider;
 class FlatLabel;
 struct ScrollToRequest;
 class AbstractButton;
@@ -137,6 +138,7 @@ private:
 	Ui::FlatLabel *_title = nullptr;
 	Ui::IconButton *_addMember = nullptr;
 	Ui::IconButton *_filterButton = nullptr;
+	Ui::SettingsSlider *_filterTabs = nullptr;
 	MemberFilter _filter = MemberFilter::All;
 	bool _searching = false;
 	//base::unique_qptr<Ui::InputField> _searchField;

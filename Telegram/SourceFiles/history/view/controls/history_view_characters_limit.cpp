@@ -51,6 +51,15 @@ CharactersLimitLabel::CharactersLimitLabel(
 	) | rpl::on_next(_position, lifetime());
 }
 
+void CharactersLimitLabel::setCountAndRemaining(int count, int remaining) {
+	setTextColorOverride(remaining < 0
+		? st::historyCharsLimitationLabel.textFg->c
+		: st::windowSubTextFg->c);
+	setText(QString::number(count) + u" / "_q + QString::number(remaining));
+	move(_widgetToAlign->geometry().right() - textMaxWidth(),
+		_widgetToAlign->y() - height());
+}
+
 void CharactersLimitLabel::setLeft(int value) {
 	const auto orderChanged = (CountDigits(value) != CountDigits(_lastValue));
 	_lastValue = value;

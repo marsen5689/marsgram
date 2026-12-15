@@ -39,6 +39,9 @@ enum class MarsgramFeature : uchar {
 	RecentNames,
 	RecentExcludeFavorites,
 	RecentRemember,
+	ForeignFavorites,
+	MemberTabs,
+	FollowKeyboardLayout,
 
 	kCount,
 };
@@ -55,6 +58,9 @@ void SetMarsgramFeatureEnabled(
 	not_null<Main::Session*> session,
 	MarsgramFeature feature);
 
+inline constexpr auto kLayoutShortcutCount = 4;
+[[nodiscard]] int LayoutShortcut(not_null<Main::Session*> session);
+void SetLayoutShortcut(not_null<Main::Session*> session, int index);
 [[nodiscard]] int RecentLimit(not_null<Main::Session*> session);
 void SetRecentLimit(not_null<Main::Session*> session, int limit);
 [[nodiscard]] rpl::producer<int> RecentLimitValue(not_null<Main::Session*> session);

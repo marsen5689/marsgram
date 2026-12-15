@@ -13,6 +13,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Platform {
 
+void SelectKeyboardLanguage(bool russian);
+
 inline bool CheckAppTranslocation() {
 	return true;
 }

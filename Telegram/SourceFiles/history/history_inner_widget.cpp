@@ -3055,6 +3055,9 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			return;
 		}
 		const auto itemId = item->fullId();
+		if (!isUponSelected) {
+			::Menu::AddLocalBookmark(_menu.get(), item);
+		}
 		const auto repliesCount = item->repliesCount();
 		const auto withReplies = (repliesCount > 0);
 		const auto topicRootId = item->history()->isForum()
@@ -3466,6 +3469,14 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		? reinterpret_cast<DocumentData*>(
 			link->property(kDocumentLinkMediaProperty).toULongLong())
 		: nullptr;
+	if (isUponSelected == 1 && !hasCopyRestrictionForSelected()) {
+		const auto query = getSelectedText().rich.text.trimmed();
+		if (!query.isEmpty()) {
+			_menu->addAction(tr::lng_marsgram_search_fragment(tr::now), [=] {
+				controller->searchMessages(query, _history);
+			}, &st::menuIconSearch);
+		}
+	}
 	if (lnkPhoto || lnkDocument) {
 		const auto item = _dragStateItem;
 		const auto itemId = item ? item->fullId() : FullMsgId();

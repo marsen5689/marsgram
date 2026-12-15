@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rp_widget.h"
 
 namespace Ui {
+class SettingsButton;
 class VerticalLayout;
 class SearchFieldController;
 } // namespace Ui
@@ -65,6 +66,7 @@ private:
 	const not_null<Controller*> _controller;
 
 	object_ptr<Media::ListWidget> _list = { nullptr };
+	Ui::SettingsButton *_filters = nullptr;
 	object_ptr<EmptyWidget> _empty;
 
 	bool _inResize = false;
